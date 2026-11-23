@@ -1,36 +1,45 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# AL Assessorias · Departamento Pessoal
 
-## Getting Started
+Web app multiempresa de gestão de DP. Next.js 16 (App Router, Cache Components) · TypeScript · Tailwind 4 + shadcn/ui · Prisma 7 + PostgreSQL (Supabase) · Auth.js v5.
 
-First, run the development server:
+## Setup local
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install                 # também roda `prisma generate`
+cp .env.example .env.local  # preencha as variáveis (ver abaixo)
+npm run db:migrate          # aplica as migrations no Supabase (usa DIRECT_URL)
+npm run db:seed             # usuários, empresas, ~50 colaboradores, obrigações e feriados (idempotente)
+npm run dev                 # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Variáveis obrigatórias no `.env.local`: `DATABASE_URL`, `DIRECT_URL`, `AUTH_SECRET` (gere com `npx auth secret`), `SEED_ADMIN_PASSWORD`.
+Nas URLs do Supabase, troque `[YOUR-PASSWORD]` pela senha real do banco (caracteres especiais precisam de URL-encoding, ex.: `@` → `%40`).
+`SUPABASE_SERVICE_ROLE_KEY` é usada apenas no servidor — nunca a exponha com prefixo `NEXT_PUBLIC_`.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Scripts
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Script | O que faz |
+| --- | --- |
+| `npm run dev` / `build` / `start` | Next.js |
+| `npm run typecheck` / `lint` | TypeScript / ESLint |
+| `npm run db:migrate` | `prisma migrate deploy` |
+| `npm run db:migrate:dev` | cria nova migration a partir do schema |
+| `npm run db:seed` | popula dados de teste (pode rodar de novo sem duplicar) |
+| `npm run db:studio` | Prisma Studio |
 
-## Learn More
+## Estrutura
 
-To learn more about Next.js, take a look at the following resources:
+```
+prisma/                 schema, migrations (inclui índice parcial de vínculo ativo), seed
+src/proxy.ts            proteção de rotas (otimista) + sincroniza ?empresa= com cookie
+src/auth.ts             Auth.js (credenciais, bcrypt, auditoria de login)
+src/lib/sessao.ts       usuário atual (revalidado no banco a cada requisição)
+src/lib/escopo.ts       empresas permitidas + empresa selecionada → filtro de toda query
+src/lib/acao.ts         wrapper de Server Actions: sessão → perfil → Zod
+src/lib/auditoria.ts    log de auditoria (campos sensíveis mascarados)
+src/app/(dashboard)/    módulos (um diretório por item do menu)
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Parâmetros anuais
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Valores definidos por portaria (ex.: salário-família) ficam no banco, por ano, e são mantidos pelo administrador em **Parâmetros legais** (`/parametros`). Atualize todo janeiro; sem o ano corrente cadastrado, o sistema não aceita marcar dependentes para salário-família.

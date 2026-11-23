@@ -1,0 +1,619 @@
+// AL Assessorias · Departamento Pessoal
+// Prisma 7: a URL de conexão fica em prisma.config.ts (CLI) e no adapter (runtime).
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────────────────── Enums ─────────────────────────
+
+enum Perfil {
+  ADMIN
+  ANALISTA
+  CLIENTE
+}
+
+enum RegimeTributario {
+  SIMPLES
+  PRESUMIDO
+  REAL
+}
+
+enum StatusFolha {
+  ABERTA
+  EM_CONFERENCIA
+  ENVIADA_CLIENTE
+  FECHADA
+}
+
+enum SituacaoColaborador {
+  ATIVO
+  EXPERIENCIA
+  FERIAS
+  AFASTADO
+  DESLIGADO
+}
+
+enum Parentesco {
+  CONJUGE
+  COMPANHEIRO
+  FILHO
+  ENTEADO
+  PAI_MAE
+  MENOR_TUTELADO
+  OUTRO
+}
+
+enum EtapaAdmissao {
+  DOCUMENTACAO
+  EXAME_ADMISSIONAL
+  CONTRATO_ESOCIAL
+  CONCLUIDA
+}
+
+enum StatusFerias {
+  PROGRAMADA
+  AVISADA
+  PAGA
+  EM_GOZO
+  CONCLUIDA
+  CANCELADA
+}
+
+enum TipoAfastamento {
+  INSS
+  LICENCA_MATERNIDADE
+  ATESTADO
+  ACIDENTE_TRABALHO
+}
+
+enum TipoRescisao {
+  SEM_JUSTA_CAUSA
+  PEDIDO_DEMISSAO
+  ACORDO_484A
+  TERMINO_EXPERIENCIA
+  JUSTA_CAUSA
+}
+
+enum AvisoPrevio {
+  TRABALHADO
+  INDENIZADO
+  NAO_SE_APLICA
+}
+
+enum EtapaRescisao {
+  AVISO_EM_CURSO
+  EM_CALCULO
+  CALCULO_CONFERIDO
+  AGUARDANDO_PAGAMENTO
+  HOMOLOGADA
+}
+
+enum TipoDocumento {
+  ASO
+  CONTRATO
+  RG_CPF
+  COMPROVANTE_RESIDENCIA
+  CTPS
+  FICHA_REGISTRO
+  CERTIDAO
+  ATESTADO
+  RECIBO_FERIAS
+  TRCT
+  OUTRO
+}
+
+enum TipoAlerta {
+  FERIAS_VENCENDO
+  FERIAS_VENCIDA
+  AVISO_FERIAS
+  PAGAMENTO_FERIAS
+  EXPERIENCIA_1
+  EXPERIENCIA_2
+  ASO_VENCENDO
+  ASO_RETORNO
+  RETORNO_AFASTAMENTO
+  PAGAMENTO_RESCISAO
+  DOCUMENTO_VENCENDO
+  OBRIGACAO
+}
+
+enum StatusAlerta {
+  PENDENTE
+  CONCLUIDO
+  IGNORADO
+}
+
+enum TipoObrigacao {
+  FGTS_DIGITAL
+  DCTFWEB_DARF
+  ESOCIAL_PERIODICOS
+  SALARIO_5_DIA_UTIL
+  DECIMO_TERCEIRO_1
+  DECIMO_TERCEIRO_2
+  PERSONALIZADA
+}
+
+enum RegraVencimento {
+  DIA_FIXO
+  DIA_UTIL
+  DATA_ANUAL
+}
+
+enum AjusteFimDeSemana {
+  ANTECIPAR
+  POSTERGAR
+  NENHUM
+}
+
+enum StatusSolicitacao {
+  NOVA
+  EM_ANDAMENTO
+  AGUARDANDO_CLIENTE
+  CONCLUIDA
+}
+
+enum Prioridade {
+  BAIXA
+  MEDIA
+  ALTA
+  URGENTE
+}
+
+enum AcaoAuditoria {
+  CRIAR
+  ATUALIZAR
+  EXCLUIR
+  STATUS
+  LOGIN
+}
+
+// ───────────────────────── Acesso ─────────────────────────
+
+model Usuario {
+  id           String   @id @default(cuid())
+  nome         String
+  email        String   @unique
+  senhaHash    String
+  perfil       Perfil
+  ativo        Boolean  @default(true)
+  criadoEm     DateTime @default(now())
+  atualizadoEm DateTime @updatedAt
+
+  empresas                UsuarioEmpresa[] // ANALISTA e CLIENTE
+  empresasResponsavel     Empresa[]               @relation("AnalistaResponsavel")
+  solicitacoesAbertas     Solicitacao[]           @relation("Solicitante")
+  solicitacoesResponsavel Solicitacao[]           @relation("ResponsavelSolicitacao")
+  comentarios             SolicitacaoComentario[]
+  documentosEnviados      Documento[]
+  alertasConcluidos       Alerta[]
+  checklistFeitos         AdmissaoChecklistItem[]
+  auditorias              AuditLog[]
+}
+
+model UsuarioEmpresa {
+  usuarioId String
+  empresaId String
+  criadoEm  DateTime @default(now())
+  usuario   Usuario  @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  empresa   Empresa  @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+
+  @@id([usuarioId, empresaId])
+  @@index([empresaId])
+}
+
+// ───────────────────────── Empresas ─────────────────────────
+
+model Empresa {
+  id                    String           @id @default(cuid())
+  razaoSocial           String
+  nomeFantasia          String
+  cnpj                  String           @unique // só dígitos
+  regime                RegimeTributario
+  cidade                String
+  uf                    String           @db.Char(2)
+  jornadaPadrao         String
+  jornadaSemanalMin     Int              @default(2640)
+  sindicato             String?
+  corAba                String           @default("#0f766e")
+  ativa                 Boolean          @default(true)
+  analistaResponsavelId String?
+  analistaResponsavel   Usuario?         @relation("AnalistaResponsavel", fields: [analistaResponsavelId], references: [id], onDelete: SetNull)
+  criadoEm              DateTime         @default(now())
+  atualizadoEm          DateTime         @updatedAt
+
+  usuarios      UsuarioEmpresa[]
+  folhas        FolhaCompetencia[]
+  colaboradores Colaborador[]
+  admissoes     Admissao[]
+  ferias        Ferias[]
+  afastamentos  Afastamento[]
+  rescisoes     Rescisao[]
+  periodosPonto PeriodoApuracao[]
+  documentos    Documento[]
+  obrigacoes    ObrigacaoConfig[]
+  alertas       Alerta[]
+  solicitacoes  Solicitacao[]
+}
+
+model FolhaCompetencia {
+  id           String      @id @default(cuid())
+  empresaId    String
+  empresa      Empresa     @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  competencia  DateTime    @db.Date // sempre dia 1
+  status       StatusFolha @default(ABERTA)
+  totalBruto   Decimal?    @db.Decimal(14, 2)
+  observacao   String?
+  atualizadoEm DateTime    @updatedAt
+
+  @@unique([empresaId, competencia])
+}
+
+// ───────────────────────── Colaboradores ─────────────────────────
+// Cada registro é um VÍNCULO. Readmissão = novo registro com o mesmo CPF.
+// Índice parcial (migration SQL): no máximo um vínculo não desligado por CPF/empresa.
+
+model Colaborador {
+  id                String              @id @default(cuid())
+  empresaId         String
+  empresa           Empresa             @relation(fields: [empresaId], references: [id])
+  matricula         String?
+  nome              String
+  cpf               String // só dígitos; sensível
+  rg                String? // sensível
+  dataNascimento    DateTime?           @db.Date
+  sexo              String?
+  email             String?
+  telefone          String?
+  endereco          String?
+  pis               String?
+  cargo             String
+  cbo               String?
+  departamento      String?
+  salario           Decimal             @db.Decimal(12, 2)
+  dataAdmissao      DateTime            @db.Date
+  jornada           String
+  jornadaSemanalMin Int                 @default(2640)
+  situacao          SituacaoColaborador @default(ATIVO)
+  // Contrato de experiência: 1º período + uma única prorrogação, soma ≤ 90 (validado na aplicação e por CHECK)
+  diasExperiencia1  Int                 @default(45)
+  diasExperiencia2  Int                 @default(45)
+  dataDesligamento  DateTime?           @db.Date
+  criadoEm          DateTime            @default(now())
+  atualizadoEm      DateTime            @updatedAt
+
+  dependentes         Dependente[]
+  historico           HistoricoColaborador[]
+  periodosAquisitivos PeriodoAquisitivo[]
+  ferias              Ferias[]
+  afastamentos        Afastamento[]
+  rescisoes           Rescisao[]
+  apuracoes           ApuracaoPonto[]
+  documentos          Documento[]
+  alertas             Alerta[]
+  admissao            Admissao?
+
+  @@index([empresaId, situacao])
+  @@index([cpf])
+}
+
+model Dependente {
+  id             String      @id @default(cuid())
+  colaboradorId  String
+  colaborador    Colaborador @relation(fields: [colaboradorId], references: [id], onDelete: Cascade)
+  nome           String
+  cpf            String? // sensível
+  dataNascimento DateTime    @db.Date
+  parentesco     Parentesco
+  deduzIrrf      Boolean     @default(false)
+  salarioFamilia Boolean     @default(false)
+  criadoEm       DateTime    @default(now())
+  atualizadoEm   DateTime    @updatedAt
+
+  @@index([colaboradorId])
+}
+
+model HistoricoColaborador {
+  id            String      @id @default(cuid())
+  colaboradorId String
+  colaborador   Colaborador @relation(fields: [colaboradorId], references: [id], onDelete: Cascade)
+  data          DateTime    @db.Date
+  tipo          String
+  descricao     String
+  usuarioId     String?
+  criadoEm      DateTime    @default(now())
+
+  @@index([colaboradorId, data])
+}
+
+// ───────────────────────── Admissões ─────────────────────────
+
+model Admissao {
+  id            String                  @id @default(cuid())
+  empresaId     String
+  empresa       Empresa                 @relation(fields: [empresaId], references: [id])
+  nome          String
+  cpf           String
+  cargo         String
+  salario       Decimal                 @db.Decimal(12, 2)
+  dataPrevista  DateTime                @db.Date
+  jornada       String
+  etapa         EtapaAdmissao           @default(DOCUMENTACAO)
+  ordem         Int                     @default(0)
+  colaboradorId String?                 @unique
+  colaborador   Colaborador?            @relation(fields: [colaboradorId], references: [id])
+  checklist     AdmissaoChecklistItem[]
+  criadoEm      DateTime                @default(now())
+  atualizadoEm  DateTime                @updatedAt
+
+  @@index([empresaId, etapa])
+}
+
+model AdmissaoChecklistItem {
+  id         String        @id @default(cuid())
+  admissaoId String
+  admissao   Admissao      @relation(fields: [admissaoId], references: [id], onDelete: Cascade)
+  etapa      EtapaAdmissao
+  descricao  String
+  feito      Boolean       @default(false)
+  feitoPorId String?
+  feitoPor   Usuario?      @relation(fields: [feitoPorId], references: [id], onDelete: SetNull)
+  feitoEm    DateTime?
+}
+
+// ───────────────────────── Férias e afastamentos ─────────────────────────
+
+model PeriodoAquisitivo {
+  id               String      @id @default(cuid())
+  colaboradorId    String
+  colaborador      Colaborador @relation(fields: [colaboradorId], references: [id], onDelete: Cascade)
+  inicio           DateTime    @db.Date
+  fim              DateTime    @db.Date
+  limiteConcessivo DateTime    @db.Date
+  diasDireito      Int         @default(30)
+  ferias           Ferias[]
+
+  @@unique([colaboradorId, inicio])
+}
+
+model Ferias {
+  id                  String            @id @default(cuid())
+  empresaId           String
+  empresa             Empresa           @relation(fields: [empresaId], references: [id])
+  colaboradorId       String
+  colaborador         Colaborador       @relation(fields: [colaboradorId], references: [id])
+  periodoAquisitivoId String
+  periodoAquisitivo   PeriodoAquisitivo @relation(fields: [periodoAquisitivoId], references: [id])
+  inicio              DateTime          @db.Date
+  dias                Int
+  abonoPecuniario     Boolean           @default(false)
+  diasAbono           Int               @default(0)
+  dataLimiteAviso     DateTime          @db.Date
+  dataLimitePagamento DateTime          @db.Date
+  emDobro             Boolean           @default(false)
+  status              StatusFerias      @default(PROGRAMADA)
+  criadoEm            DateTime          @default(now())
+  atualizadoEm        DateTime          @updatedAt
+
+  @@index([empresaId, inicio])
+}
+
+model Afastamento {
+  id              String          @id @default(cuid())
+  empresaId       String
+  empresa         Empresa         @relation(fields: [empresaId], references: [id])
+  colaboradorId   String
+  colaborador     Colaborador     @relation(fields: [colaboradorId], references: [id])
+  tipo            TipoAfastamento
+  inicio          DateTime        @db.Date
+  retornoPrevisto DateTime?       @db.Date
+  retornoEfetivo  DateTime?       @db.Date
+  cid             String? // sensível
+  numeroCat       String?
+  exigeAsoRetorno Boolean         @default(false)
+  observacao      String?
+  criadoEm        DateTime        @default(now())
+  atualizadoEm    DateTime        @updatedAt
+
+  @@index([empresaId, inicio])
+}
+
+// ───────────────────────── Rescisões ─────────────────────────
+
+model Rescisao {
+  id             String        @id @default(cuid())
+  empresaId      String
+  empresa        Empresa       @relation(fields: [empresaId], references: [id])
+  colaboradorId  String
+  colaborador    Colaborador   @relation(fields: [colaboradorId], references: [id])
+  tipo           TipoRescisao
+  avisoPrevio    AvisoPrevio
+  dataAviso      DateTime?     @db.Date
+  diasAviso      Int?
+  ultimoDia      DateTime      @db.Date
+  prazoPagamento DateTime      @db.Date
+  etapa          EtapaRescisao @default(AVISO_EM_CURSO)
+  valorEstimado  Decimal?      @db.Decimal(12, 2)
+  memoriaCalculo Json?
+  pagoEm         DateTime?     @db.Date
+  observacao     String?
+  criadoEm       DateTime      @default(now())
+  atualizadoEm   DateTime      @updatedAt
+
+  @@index([empresaId, etapa])
+}
+
+// ───────────────────────── Ponto ─────────────────────────
+
+model PeriodoApuracao {
+  id        String          @id @default(cuid())
+  empresaId String
+  empresa   Empresa         @relation(fields: [empresaId], references: [id])
+  inicio    DateTime        @db.Date
+  fim       DateTime        @db.Date
+  fechado   Boolean         @default(false)
+  apuracoes ApuracaoPonto[]
+
+  @@unique([empresaId, inicio])
+}
+
+model ApuracaoPonto {
+  id                String          @id @default(cuid())
+  periodoId         String
+  periodo           PeriodoApuracao @relation(fields: [periodoId], references: [id], onDelete: Cascade)
+  colaboradorId     String
+  colaborador       Colaborador     @relation(fields: [colaboradorId], references: [id])
+  horasExtras50Min  Int             @default(0)
+  horasExtras100Min Int             @default(0)
+  bancoMovimentoMin Int             @default(0)
+  bancoSaldoMin     Int             @default(0)
+  faltasDias        Int             @default(0)
+  atrasosMin        Int             @default(0)
+  origem            String          @default("MANUAL")
+
+  @@unique([periodoId, colaboradorId])
+}
+
+// ───────────────────────── Documentos ─────────────────────────
+
+model Documento {
+  id                 String        @id @default(cuid())
+  empresaId          String
+  empresa            Empresa       @relation(fields: [empresaId], references: [id])
+  colaboradorId      String?
+  colaborador        Colaborador?  @relation(fields: [colaboradorId], references: [id])
+  solicitacaoId      String?
+  solicitacao        Solicitacao?  @relation(fields: [solicitacaoId], references: [id])
+  tipo               TipoDocumento
+  nome               String
+  storageKey         String
+  mimeType           String
+  tamanhoBytes       Int
+  validade           DateTime?     @db.Date
+  assinaturaPendente Boolean       @default(false)
+  enviadoPorId       String
+  enviadoPor         Usuario       @relation(fields: [enviadoPorId], references: [id])
+  criadoEm           DateTime      @default(now())
+
+  @@index([empresaId, validade])
+  @@index([colaboradorId])
+}
+
+// ───────────────────────── Parâmetros legais por ano ─────────────────────────
+// Valores que mudam todo ano por portaria. Atualizados pelo administrador em /parametros.
+
+model ParametroSalarioFamilia {
+  ano               Int      @id
+  cota              Decimal  @db.Decimal(10, 2) // valor por dependente elegível
+  limiteRemuneracao Decimal  @db.Decimal(12, 2) // remuneração máxima para ter direito
+  norma             String? // ex.: Portaria Interministerial MPS/MF nº 13/2026
+  atualizadoEm      DateTime @updatedAt
+}
+
+// ───────────────────────── Alertas e obrigações ─────────────────────────
+
+model ObrigacaoConfig {
+  id            String            @id @default(cuid())
+  empresaId     String
+  empresa       Empresa           @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  tipo          TipoObrigacao
+  descricao     String
+  regra         RegraVencimento
+  dia           Int
+  mes           Int?
+  ajuste        AjusteFimDeSemana @default(ANTECIPAR)
+  sabadoDiaUtil Boolean           @default(true) // usado na regra DIA_UTIL (ex.: 5º dia útil)
+  ativa         Boolean           @default(true)
+
+  @@index([empresaId])
+}
+
+model Feriado {
+  id   String   @id @default(cuid())
+  data DateTime @db.Date
+  nome String
+  uf   String?
+
+  @@unique([data, uf])
+}
+
+model Alerta {
+  id             String       @id @default(cuid())
+  chave          String       @unique
+  empresaId      String
+  empresa        Empresa      @relation(fields: [empresaId], references: [id])
+  colaboradorId  String?
+  colaborador    Colaborador? @relation(fields: [colaboradorId], references: [id])
+  tipo           TipoAlerta
+  titulo         String
+  descricao      String?
+  vencimento     DateTime     @db.Date
+  status         StatusAlerta @default(PENDENTE)
+  referenciaTipo String?
+  referenciaId   String?
+  concluidoPorId String?
+  concluidoPor   Usuario?     @relation(fields: [concluidoPorId], references: [id], onDelete: SetNull)
+  concluidoEm    DateTime?
+  criadoEm       DateTime     @default(now())
+  atualizadoEm   DateTime     @updatedAt
+
+  @@index([empresaId, status, vencimento])
+}
+
+// ───────────────────────── Solicitações ─────────────────────────
+
+model Solicitacao {
+  id            String                  @id @default(cuid())
+  empresaId     String
+  empresa       Empresa                 @relation(fields: [empresaId], references: [id])
+  tipo          String
+  titulo        String
+  descricao     String
+  prioridade    Prioridade              @default(MEDIA)
+  status        StatusSolicitacao       @default(NOVA)
+  solicitanteId String
+  solicitante   Usuario                 @relation("Solicitante", fields: [solicitanteId], references: [id])
+  responsavelId String?
+  responsavel   Usuario?                @relation("ResponsavelSolicitacao", fields: [responsavelId], references: [id], onDelete: SetNull)
+  comentarios   SolicitacaoComentario[]
+  anexos        Documento[]
+  criadoEm      DateTime                @default(now())
+  atualizadoEm  DateTime                @updatedAt
+
+  @@index([empresaId, status])
+}
+
+model SolicitacaoComentario {
+  id            String      @id @default(cuid())
+  solicitacaoId String
+  solicitacao   Solicitacao @relation(fields: [solicitacaoId], references: [id], onDelete: Cascade)
+  autorId       String
+  autor         Usuario     @relation(fields: [autorId], references: [id])
+  texto         String
+  interno       Boolean     @default(false)
+  criadoEm      DateTime    @default(now())
+}
+
+// ───────────────────────── Auditoria ─────────────────────────
+
+model AuditLog {
+  id         String        @id @default(cuid())
+  usuarioId  String?
+  usuario    Usuario?      @relation(fields: [usuarioId], references: [id], onDelete: SetNull)
+  empresaId  String?
+  entidade   String
+  entidadeId String
+  acao       AcaoAuditoria
+  antes      Json?
+  depois     Json?
+  ip         String?
+  criadoEm   DateTime      @default(now())
+
+  @@index([entidade, entidadeId])
+  @@index([empresaId, criadoEm])
+}

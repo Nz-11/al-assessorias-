@@ -1,0 +1,32 @@
+import {
+  BarChart3,
+  BellRing,
+  Building2,
+  Clock,
+  FileText,
+  LayoutDashboard,
+  MessageSquare,
+  Palmtree,
+  ShieldCheck,
+  SlidersHorizontal,
+  UserMinus,
+  UserPlus,
+  Users,
+  type LucideIcon,
+} from "lucide-react";
+
+export const ICONES_MENU: Record<string, LucideIcon> = {
+  BarChart3,
+  BellRing,
+  Building2,
+  Clock,
+  FileText,
+  LayoutDashboard,
+  MessageSquare,
+  Palmtree,
+  ShieldCheck,
+  SlidersHorizontal,
+  UserMinus,
+  UserPlus,
+  Users,
+};
