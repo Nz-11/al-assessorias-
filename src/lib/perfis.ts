@@ -19,6 +19,7 @@ const EQUIPE: Perfil[] = ["ADMIN", "ANALISTA"];
 
 export const MENU: ItemMenu[] = [
   { href: "/visao-geral", rotulo: "Visão geral", icone: "LayoutDashboard", perfis: TODOS },
+  { href: "/calendario", rotulo: "Calendário", icone: "CalendarDays", perfis: TODOS },
   { href: "/empresas", rotulo: "Empresas", icone: "Building2", perfis: EQUIPE },
   { href: "/colaboradores", rotulo: "Colaboradores", icone: "Users", perfis: TODOS },
   { href: "/admissoes", rotulo: "Admissões", icone: "UserPlus", perfis: EQUIPE },
@@ -29,6 +30,7 @@ export const MENU: ItemMenu[] = [
   { href: "/alertas", rotulo: "Alertas e prazos", icone: "BellRing", perfis: EQUIPE },
   { href: "/solicitacoes", rotulo: "Solicitações", icone: "MessageSquare", perfis: TODOS },
   { href: "/relatorios", rotulo: "Relatórios", icone: "BarChart3", perfis: TODOS },
+  { href: "/financeiro", rotulo: "Financeiro", icone: "Wallet", perfis: EQUIPE },
   { href: "/usuarios", rotulo: "Usuários", icone: "ShieldCheck", perfis: ["ADMIN"] },
   { href: "/parametros", rotulo: "Parâmetros legais", icone: "SlidersHorizontal", perfis: ["ADMIN"] },
 ];

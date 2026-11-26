@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, Pencil, RotateCcw } from "lucide-react";
+import { ArrowLeft, FileText, Palmtree, Pencil, RotateCcw } from "lucide-react";
 import { eEquipe, exigirPerfil } from "@/lib/sessao";
 import { obterColaborador, outrosVinculos } from "@/lib/dal/colaboradores";
 import { salarioFamiliaDoAno } from "@/lib/dal/parametros";
@@ -75,6 +75,16 @@ export default async function Pagina({ params, searchParams }: PageProps<"/colab
         }
         acoes={
           <>
+            <Button variant="outline" asChild>
+              <Link href={comEmpresa("/ferias", empresaParam, { colaborador: c.id })}>
+                <Palmtree /> Férias
+              </Link>
+            </Button>
+            <Button variant="outline" asChild>
+              <Link href={comEmpresa("/documentos", empresaParam, { colaborador: c.id })}>
+                <FileText /> Documentos
+              </Link>
+            </Button>
             {editavel && (
               <Button asChild>
                 <Link href={comEmpresa(`/colaboradores/${c.id}/editar`, empresaParam)}>

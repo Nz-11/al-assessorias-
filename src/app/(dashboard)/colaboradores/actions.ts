@@ -9,6 +9,7 @@ import { podeAcessarEmpresa } from "@/lib/escopo";
 import { deIso, formatarData, formatarMoeda, hoje, idade } from "@/lib/datas";
 import { ROTULO_PARENTESCO } from "@/lib/rotulos";
 import { salarioFamiliaDoAno } from "@/lib/dal/parametros";
+import { proximaMatricula, vinculoAtivoDoCpf } from "@/lib/colaborador-servidor";
 import { soDigitos } from "@/lib/validacao/documentos";
 import {
   lerMoeda,
@@ -42,10 +43,7 @@ export const salvarColaborador = acao({ schema: schemaColaborador, perfis: [...E
   const cpf = soDigitos(d.cpf);
 
   // Um único vínculo não desligado por CPF na empresa (readmissão é permitida após o desligamento).
-  const conflito = await db.colaborador.findFirst({
-    where: { empresaId: d.empresaId, cpf, situacao: { not: "DESLIGADO" }, NOT: d.id ? { id: d.id } : undefined },
-    select: { nome: true, matricula: true },
-  });
+  const conflito = await vinculoAtivoDoCpf(db, d.empresaId, cpf, d.id);
   if (conflito) {
     return erroCampo("cpf", `CPF com vínculo ativo nesta empresa: ${conflito.nome}${conflito.matricula ? ` (mat. ${conflito.matricula})` : ""}.`, "Já existe um vínculo ativo para este CPF.");
   }
@@ -58,10 +56,7 @@ export const salvarColaborador = acao({ schema: schemaColaborador, perfis: [...E
     });
     if (repetida) return erroCampo("matricula", `Matrícula já usada por ${repetida.nome}.`, "Matrícula repetida.");
   } else if (!atual) {
-    // Próxima matrícula numérica da empresa.
-    const usadas = await db.colaborador.findMany({ where: { empresaId: d.empresaId, matricula: { not: null } }, select: { matricula: true } });
-    const maior = usadas.reduce((m, c) => Math.max(m, /^\d+$/.test(c.matricula!) ? Number(c.matricula) : 0), 0);
-    matricula = String(maior + 1).padStart(4, "0");
+    matricula = await proximaMatricula(db, d.empresaId);
   }
 
   const salario = lerMoeda(d.salario);

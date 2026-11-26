@@ -54,6 +54,7 @@ enum EtapaAdmissao {
   EXAME_ADMISSIONAL
   CONTRATO_ESOCIAL
   CONCLUIDA
+  CANCELADA // migration 20261124010000 (ainda não aplicada)
 }
 
 enum StatusFerias {
@@ -92,6 +93,7 @@ enum EtapaRescisao {
   CALCULO_CONFERIDO
   AGUARDANDO_PAGAMENTO
   HOMOLOGADA
+  CANCELADA // migration 20261124010000 (ainda não aplicada)
 }
 
 enum TipoDocumento {
@@ -156,6 +158,7 @@ enum StatusSolicitacao {
   EM_ANDAMENTO
   AGUARDANDO_CLIENTE
   CONCLUIDA
+  REJEITADA // migration 20261124010000 (ainda não aplicada)
 }
 
 enum Prioridade {
@@ -165,12 +168,51 @@ enum Prioridade {
   URGENTE
 }
 
+enum TipoLancamento {
+  RECEITA
+  DESPESA
+}
+
+enum StatusLancamento {
+  PENDENTE
+  PAGO
+  CANCELADO
+}
+
+enum StatusMovimentacao {
+  PENDENTE
+  CONCILIADA
+  IGNORADA
+}
+
+enum TipoConciliacao {
+  AUTOMATICA
+  MANUAL
+}
+
+enum TipoNotaFiscal {
+  ENTRADA // recebida (fornecedor)
+  SAIDA // emitida (cliente)
+}
+
+enum SituacaoNotaFiscal {
+  ATIVA
+  CANCELADA
+}
+
+enum TipoArquivoNota {
+  XML
+  PDF
+}
+
 enum AcaoAuditoria {
   CRIAR
   ATUALIZAR
   EXCLUIR
   STATUS
   LOGIN
+  DOWNLOAD
+  ACESSO_NEGADO
 }
 
 // ───────────────────────── Acesso ─────────────────────────
@@ -194,6 +236,12 @@ model Usuario {
   alertasConcluidos       Alerta[]
   checklistFeitos         AdmissaoChecklistItem[]
   auditorias              AuditLog[]
+  lancamentosCriados      LancamentoFinanceiro[]
+  importacoesExtrato      ImportacaoExtrato[]
+  conciliacoesFeitas      Conciliacao[]           @relation("ConciliacaoUsuario")
+  conciliacoesDesfeitas   Conciliacao[]           @relation("ConciliacaoDesfeita")
+  notasCriadas            NotaFiscal[]
+  arquivosNota            NotaFiscalArquivo[]
 }
 
 model UsuarioEmpresa {
@@ -239,6 +287,15 @@ model Empresa {
   obrigacoes    ObrigacaoConfig[]
   alertas       Alerta[]
   solicitacoes  Solicitacao[]
+  lancamentos   LancamentoFinanceiro[]
+  contasBancarias ContaBancaria[]
+  centrosCusto    CentroCusto[]
+  categoriasFin   CategoriaFinanceira[]
+  importacoes     ImportacaoExtrato[]
+  movimentacoes   MovimentacaoBancaria[]
+  conciliacoes    Conciliacao[]
+  notasFiscais    NotaFiscal[]
+  arquivosNota    NotaFiscalArquivo[]
 }
 
 model FolhaCompetencia {
@@ -597,6 +654,212 @@ model SolicitacaoComentario {
   texto         String
   interno       Boolean     @default(false)
   criadoEm      DateTime    @default(now())
+}
+
+// ───────────────────────── Financeiro ─────────────────────────
+// Lançamentos de receitas e despesas por empresa. Não há exclusão: o lançamento é cancelado.
+// CHECKs na migration: valor > 0 e (status = PAGO) ⇔ pagamento preenchido.
+
+model LancamentoFinanceiro {
+  id           String           @id @default(cuid())
+  empresaId    String
+  empresa      Empresa          @relation(fields: [empresaId], references: [id])
+  tipo         TipoLancamento
+  descricao    String
+  categoria    String
+  valor        Decimal          @db.Decimal(14, 2)
+  vencimento   DateTime         @db.Date
+  pagamento    DateTime?        @db.Date
+  status       StatusLancamento @default(PENDENTE)
+  observacao   String?
+  criadoPorId  String?
+  criadoPor    Usuario?         @relation(fields: [criadoPorId], references: [id], onDelete: SetNull)
+  criadoEm     DateTime         @default(now())
+  atualizadoEm DateTime         @updatedAt
+
+  // Campos da migration 20261124020000 (ainda não aplicada): o código só os lê quando ela existir.
+  competencia     DateTime?      @db.Date // dia 1 do mês de referência
+  contaBancariaId String?
+  contaBancaria   ContaBancaria? @relation(fields: [contaBancariaId], references: [id])
+  centroCustoId   String?
+  centroCusto     CentroCusto?   @relation(fields: [centroCustoId], references: [id])
+  notaFiscalId    String?
+  notaFiscal      NotaFiscal?    @relation(fields: [notaFiscalId], references: [id])
+  origem          String? // MANUAL | NOTA_FISCAL | EXTRATO (nulo = manual). Sem default: o Prisma não envia a coluna quando o código não a informa.
+  conciliacoes    Conciliacao[]
+
+  @@index([empresaId, vencimento])
+  @@index([empresaId, status])
+  @@index([contaBancariaId])
+  @@index([notaFiscalId])
+}
+
+// ───────────────────────── Conciliação bancária ─────────────────────────
+// Migration 20261124020000 (ainda não aplicada).
+
+model ContaBancaria {
+  id               String    @id @default(cuid())
+  empresaId        String
+  empresa          Empresa   @relation(fields: [empresaId], references: [id])
+  nome             String // apelido da conta
+  banco            String
+  agencia          String?
+  numero           String?
+  saldoInicial     Decimal   @default(0) @db.Decimal(14, 2)
+  dataSaldoInicial DateTime? @db.Date
+  ativa            Boolean   @default(true)
+  criadoEm         DateTime  @default(now())
+  atualizadoEm     DateTime  @updatedAt
+
+  lancamentos   LancamentoFinanceiro[]
+  importacoes   ImportacaoExtrato[]
+  movimentacoes MovimentacaoBancaria[]
+
+  @@unique([empresaId, nome])
+}
+
+model CentroCusto {
+  id          String                 @id @default(cuid())
+  empresaId   String
+  empresa     Empresa                @relation(fields: [empresaId], references: [id])
+  nome        String
+  ativo       Boolean                @default(true)
+  criadoEm    DateTime               @default(now())
+  lancamentos LancamentoFinanceiro[]
+
+  @@unique([empresaId, nome])
+}
+
+// Categorias próprias da empresa (as categorias padrão ficam no código).
+model CategoriaFinanceira {
+  id        String         @id @default(cuid())
+  empresaId String
+  empresa   Empresa        @relation(fields: [empresaId], references: [id])
+  tipo      TipoLancamento
+  nome      String
+  ativa     Boolean        @default(true)
+  criadoEm  DateTime       @default(now())
+
+  @@unique([empresaId, tipo, nome])
+}
+
+model ImportacaoExtrato {
+  id              String                 @id @default(cuid())
+  empresaId       String
+  empresa         Empresa                @relation(fields: [empresaId], references: [id])
+  contaBancariaId String
+  contaBancaria   ContaBancaria          @relation(fields: [contaBancariaId], references: [id])
+  arquivoNome     String
+  arquivoHash     String // SHA-256 do arquivo
+  formato         String // CSV | XLSX | XLS | HTML
+  periodoInicio   DateTime               @db.Date
+  periodoFim      DateTime               @db.Date
+  totalLinhas     Int
+  importadas      Int
+  duplicadas      Int
+  ignoradas       Int
+  usuarioId       String?
+  usuario         Usuario?               @relation(fields: [usuarioId], references: [id], onDelete: SetNull)
+  criadoEm        DateTime               @default(now())
+  movimentacoes   MovimentacaoBancaria[]
+
+  @@index([contaBancariaId, criadoEm])
+}
+
+model MovimentacaoBancaria {
+  id              String             @id @default(cuid())
+  empresaId       String
+  empresa         Empresa            @relation(fields: [empresaId], references: [id])
+  contaBancariaId String
+  contaBancaria   ContaBancaria      @relation(fields: [contaBancariaId], references: [id])
+  importacaoId    String
+  importacao      ImportacaoExtrato  @relation(fields: [importacaoId], references: [id])
+  linhaArquivo    Int
+  data            DateTime           @db.Date
+  descricao       String
+  documento       String?
+  valor           Decimal            @db.Decimal(14, 2) // positivo = crédito, negativo = débito
+  chave           String // identificador para detectar duplicidade
+  status          StatusMovimentacao @default(PENDENTE)
+  motivoIgnorada  String?
+  criadoEm        DateTime           @default(now())
+  conciliacoes    Conciliacao[]
+
+  @@unique([contaBancariaId, chave])
+  @@index([empresaId, data])
+}
+
+// Vínculo movimentação x lançamento. Desfazer não apaga: marca desfeitaEm (histórico preservado).
+model Conciliacao {
+  id             String               @id @default(cuid())
+  empresaId      String
+  empresa        Empresa              @relation(fields: [empresaId], references: [id])
+  movimentacaoId String
+  movimentacao   MovimentacaoBancaria @relation(fields: [movimentacaoId], references: [id])
+  lancamentoId   String
+  lancamento     LancamentoFinanceiro @relation(fields: [lancamentoId], references: [id])
+  tipo           TipoConciliacao
+  criterio       String // como a correspondência foi feita, em texto legível
+  diferencaValor Decimal              @default(0) @db.Decimal(14, 2)
+  diferencaDias  Int                  @default(0)
+  usuarioId      String?
+  usuario        Usuario?             @relation("ConciliacaoUsuario", fields: [usuarioId], references: [id], onDelete: SetNull)
+  criadoEm       DateTime             @default(now())
+  desfeitaEm     DateTime?
+  desfeitaPorId  String?
+  desfeitaPor    Usuario?             @relation("ConciliacaoDesfeita", fields: [desfeitaPorId], references: [id], onDelete: SetNull)
+  motivoDesfeita String?
+
+  @@index([movimentacaoId])
+  @@index([lancamentoId])
+}
+
+// ───────────────────────── Notas fiscais ─────────────────────────
+// Controle (registro) de notas. Não há emissão nem transmissão à SEFAZ.
+
+model NotaFiscal {
+  id               String                 @id @default(cuid())
+  empresaId        String
+  empresa          Empresa                @relation(fields: [empresaId], references: [id])
+  tipo             TipoNotaFiscal
+  modelo           String // NF-e, NFS-e, NFC-e, CT-e, Outro
+  numero           String
+  serie            String                 @default("")
+  chaveAcesso      String? // 44 dígitos, quando houver
+  cnpjEmitente     String // só dígitos (CNPJ ou CPF)
+  cnpjDestinatario String
+  nomeParte        String // fornecedor (entrada) ou cliente (saída)
+  emissao          DateTime               @db.Date
+  vencimento       DateTime?              @db.Date
+  valorTotal       Decimal                @db.Decimal(14, 2)
+  situacao         SituacaoNotaFiscal     @default(ATIVA)
+  observacao       String?
+  criadoPorId      String?
+  criadoPor        Usuario?               @relation(fields: [criadoPorId], references: [id], onDelete: SetNull)
+  criadoEm         DateTime               @default(now())
+  atualizadoEm     DateTime               @updatedAt
+  lancamentos      LancamentoFinanceiro[]
+  arquivos         NotaFiscalArquivo[]
+
+  @@index([empresaId, emissao])
+  @@index([empresaId, cnpjEmitente, numero])
+}
+
+model NotaFiscalArquivo {
+  id           String          @id @default(cuid())
+  empresaId    String
+  empresa      Empresa         @relation(fields: [empresaId], references: [id])
+  notaFiscalId String
+  notaFiscal   NotaFiscal      @relation(fields: [notaFiscalId], references: [id])
+  tipo         TipoArquivoNota
+  nome         String
+  storageKey   String
+  tamanhoBytes Int
+  enviadoPorId String
+  enviadoPor   Usuario         @relation(fields: [enviadoPorId], references: [id])
+  criadoEm     DateTime        @default(now())
+
+  @@index([notaFiscalId])
 }
 
 // ───────────────────────── Auditoria ─────────────────────────

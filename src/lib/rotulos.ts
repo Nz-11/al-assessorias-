@@ -65,6 +65,9 @@ export const ROTULO_HISTORICO: Record<string, string> = {
   AFASTAMENTO: "Afastamento",
   DESLIGAMENTO: "Desligamento",
   CADASTRO: "Cadastro",
+  FERIAS: "Férias",
+  RESCISAO: "Rescisão",
+  JORNADA: "Jornada",
 };
 
 /** Paleta de cores das abas (contraste ok sobre fundo claro e escuro). */

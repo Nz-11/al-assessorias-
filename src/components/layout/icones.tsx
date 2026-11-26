@@ -2,6 +2,7 @@ import {
   BarChart3,
   BellRing,
   Building2,
+  CalendarDays,
   Clock,
   FileText,
   LayoutDashboard,
@@ -12,6 +13,7 @@ import {
   UserMinus,
   UserPlus,
   Users,
+  Wallet,
   type LucideIcon,
 } from "lucide-react";
 
@@ -19,6 +21,7 @@ export const ICONES_MENU: Record<string, LucideIcon> = {
   BarChart3,
   BellRing,
   Building2,
+  CalendarDays,
   Clock,
   FileText,
   LayoutDashboard,
@@ -29,4 +32,5 @@ export const ICONES_MENU: Record<string, LucideIcon> = {
   UserMinus,
   UserPlus,
   Users,
+  Wallet,
 };
