@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { Building2, CalendarClock, Users } from "lucide-react";
+import Link from "next/link";
+import { Building2, CalendarClock, Plus, Users } from "lucide-react";
 import { exigirUsuario } from "@/lib/sessao";
 import { resolverEscopo, whereEmpresa } from "@/lib/escopo";
 import { ROTULO_PERFIL } from "@/lib/perfis";
@@ -8,6 +9,8 @@ import { hoje, somarDias } from "@/lib/datas";
 import { CabecalhoPagina } from "@/components/cabecalho-pagina";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { StatusBadge } from "@/components/status-badge";
+import { EstadoVazio } from "@/components/estado-vazio";
+import { Button } from "@/components/ui/button";
 
 export const metadata: Metadata = { title: "Visão geral" };
 
@@ -64,7 +67,22 @@ export default async function VisaoGeral({ searchParams }: PageProps<"/visao-ger
         </CardHeader>
         <CardContent>
           {escopo.empresas.length === 0 ? (
-            <p className="text-sm text-muted-foreground">Nenhuma empresa vinculada ao seu usuário.</p>
+            usuario.perfil === "ADMIN" ? (
+              <EstadoVazio
+                icone={Building2}
+                titulo="Nenhuma empresa cadastrada ainda"
+                descricao="Comece cadastrando a primeira empresa cliente."
+                className="py-8"
+              >
+                <Button asChild className="mt-2">
+                  <Link href="/empresas">
+                    <Plus /> Cadastrar empresa
+                  </Link>
+                </Button>
+              </EstadoVazio>
+            ) : (
+              <p className="text-sm text-muted-foreground">Nenhuma empresa vinculada ao seu usuário.</p>
+            )
           ) : (
             <ul className="divide-y">
               {escopo.empresas.map((e) => (

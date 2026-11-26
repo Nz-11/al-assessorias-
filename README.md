@@ -8,11 +8,11 @@ Web app multiempresa de gestão de DP. Next.js 16 (App Router, Cache Components)
 npm install                 # também roda `prisma generate`
 cp .env.example .env.local  # preencha as variáveis (ver abaixo)
 npm run db:migrate          # aplica as migrations no Supabase (usa DIRECT_URL)
-npm run db:seed             # usuários, empresas, ~50 colaboradores, obrigações e feriados (idempotente)
+npm run db:seed             # feriados + administrador inicial, se não houver nenhum (idempotente)
 npm run dev                 # http://localhost:3000
 ```
 
-Variáveis obrigatórias no `.env.local`: `DATABASE_URL`, `DIRECT_URL`, `AUTH_SECRET` (gere com `npx auth secret`), `SEED_ADMIN_PASSWORD`.
+Variáveis obrigatórias no `.env.local`: `DATABASE_URL`, `DIRECT_URL`, `AUTH_SECRET` (gere com `npx auth secret`), `SEED_ADMIN_NOME`, `SEED_ADMIN_EMAIL` e `SEED_ADMIN_PASSWORD` (só usadas pelo seed quando o banco ainda não tem administrador).
 Nas URLs do Supabase, troque `[YOUR-PASSWORD]` pela senha real do banco (caracteres especiais precisam de URL-encoding, ex.: `@` → `%40`).
 `SUPABASE_SERVICE_ROLE_KEY` é usada apenas no servidor — nunca a exponha com prefixo `NEXT_PUBLIC_`.
 
@@ -24,7 +24,7 @@ Nas URLs do Supabase, troque `[YOUR-PASSWORD]` pela senha real do banco (caracte
 | `npm run typecheck` / `lint` | TypeScript / ESLint |
 | `npm run db:migrate` | `prisma migrate deploy` |
 | `npm run db:migrate:dev` | cria nova migration a partir do schema |
-| `npm run db:seed` | popula dados de teste (pode rodar de novo sem duplicar) |
+| `npm run db:seed` | feriados e admin inicial; não cria dados de exemplo (pode rodar de novo sem duplicar) |
 | `npm run db:studio` | Prisma Studio |
 
 ## Estrutura

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ChevronRight } from "lucide-react";
+import { Building2, ChevronRight } from "lucide-react";
 import { exigirPerfil } from "@/lib/sessao";
 import { nomeDoEscopo, resolverEscopo } from "@/lib/escopo";
 import { db } from "@/lib/db";
@@ -9,6 +9,7 @@ import { comEmpresa, TODAS } from "@/lib/empresa-param";
 import { ROTULO_FOLHA, ROTULO_REGIME, TOM_FOLHA } from "@/lib/rotulos";
 import { formatarCnpj } from "@/lib/validacao/documentos";
 import { CabecalhoPagina } from "@/components/cabecalho-pagina";
+import { EstadoVazio } from "@/components/estado-vazio";
 import { StatusBadge } from "@/components/status-badge";
 import { Card } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -84,8 +85,26 @@ export default async function Pagina({ searchParams }: PageProps<"/empresas">) {
       />
 
       {empresas.length === 0 ? (
-        <div className="rounded-xl border border-dashed bg-card px-6 py-16 text-center text-sm text-muted-foreground">
-          {verInativas ? "Nenhuma empresa inativa." : "Nenhuma empresa no seu acesso."}
+        <div className="rounded-xl border border-dashed bg-card">
+          {verInativas ? (
+            <EstadoVazio icone={Building2} titulo="Nenhuma empresa inativa" />
+          ) : admin && totalInativas === 0 && escopo.empresas.length === 0 ? (
+            <EstadoVazio
+              icone={Building2}
+              titulo="Nenhuma empresa cadastrada ainda"
+              descricao="Cadastre a primeira empresa cliente para começar a lançar colaboradores, férias, ponto e documentos."
+            >
+              <div className="mt-2">
+                <FormEmpresa analistas={analistas} admin />
+              </div>
+            </EstadoVazio>
+          ) : (
+            <EstadoVazio
+              icone={Building2}
+              titulo="Nenhuma empresa no seu acesso"
+              descricao={admin ? undefined : "Peça a um administrador para vincular empresas ao seu usuário."}
+            />
+          )}
         </div>
       ) : (
         <Card className="py-0">

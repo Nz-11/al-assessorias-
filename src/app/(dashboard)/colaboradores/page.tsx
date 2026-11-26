@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus, Users } from "lucide-react";
 import type { Prisma } from "@/generated/prisma/client";
 import { eEquipe, exigirPerfil } from "@/lib/sessao";
 import { nomeDoEscopo, resolverEscopo, whereEmpresa } from "@/lib/escopo";
@@ -10,6 +10,7 @@ import { comEmpresa, TODAS } from "@/lib/empresa-param";
 import { ROTULO_SITUACAO, SITUACOES, TOM_SITUACAO } from "@/lib/rotulos";
 import { mascararCpf, soDigitos } from "@/lib/validacao/documentos";
 import { CabecalhoPagina } from "@/components/cabecalho-pagina";
+import { EstadoVazio } from "@/components/estado-vazio";
 import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -104,8 +105,34 @@ export default async function Pagina({ searchParams }: PageProps<"/colaboradores
       <FiltrosColaboradores key={selecionada ?? "nenhuma"} departamentos={departamentos.map((d) => d.departamento!).filter(Boolean)} />
 
       {colaboradores.length === 0 ? (
-        <div className="rounded-xl border border-dashed bg-card px-6 py-16 text-center text-sm text-muted-foreground">
-          {busca || situacao || depto ? "Nenhum colaborador encontrado com esses filtros." : "Nenhum colaborador cadastrado."}
+        <div className="rounded-xl border border-dashed bg-card">
+          {busca || situacao || depto ? (
+            <EstadoVazio icone={Users} titulo="Nenhum colaborador encontrado com esses filtros" />
+          ) : escopo.empresas.length === 0 ? (
+            <EstadoVazio
+              icone={Users}
+              titulo="Nenhuma empresa cadastrada ainda"
+              descricao={equipe ? "Cadastre uma empresa antes de incluir colaboradores." : "Nenhuma empresa vinculada ao seu usuário."}
+            >
+              {usuario.perfil === "ADMIN" && (
+                <Button asChild className="mt-2">
+                  <Link href="/empresas">
+                    <Plus /> Cadastrar empresa
+                  </Link>
+                </Button>
+              )}
+            </EstadoVazio>
+          ) : (
+            <EstadoVazio icone={Users} titulo="Nenhum funcionário cadastrado ainda">
+              {podeAdmitir && (
+                <Button asChild className="mt-2">
+                  <Link href={comEmpresa("/colaboradores/novo", selecionada)}>
+                    <Plus /> Cadastrar colaborador
+                  </Link>
+                </Button>
+              )}
+            </EstadoVazio>
+          )}
         </div>
       ) : (
         <Card className="gap-0 py-0">
