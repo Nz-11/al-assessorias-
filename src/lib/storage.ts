@@ -1,22 +1,56 @@
 import "server-only";
+import { connection } from "next/server";
 
 // Supabase Storage via API REST (sem SDK). A service role key fica só no servidor:
 // este módulo é "server-only" e a variável não tem prefixo NEXT_PUBLIC_.
 // O navegador nunca fala com o Storage: envio e download passam pelas rotas /api,
 // que conferem sessão, perfil e empresa antes de tocar no bucket.
 
-const BUCKET = process.env.SUPABASE_STORAGE_BUCKET || "documentos";
+const BUCKET = (process.env.SUPABASE_STORAGE_BUCKET ?? "").trim() || "documentos";
 
-function config() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const chave = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !chave) return null;
+type ProblemaCredencial = "ausente" | "url_invalida" | "chave_publica" | "jwt_sem_service_role" | "projeto_divergente";
+type ConfigStorage = { ok: true; origem: string; chave: string } | { ok: false; problema: ProblemaCredencial };
+
+/** Remove espaços, quebras de linha e aspas envolventes coladas por engano no painel. */
+function limpar(v: string | undefined): string {
+  return (v ?? "").trim().replace(/^(["'])(.*)\1$/, "$2").trim();
+}
+
+/** Payload de um JWT legado (sem verificar assinatura; só para conferir role e projeto). */
+function payloadJwt(chave: string): { role?: unknown; ref?: unknown } | null {
+  const partes = chave.split(".");
+  if (partes.length !== 3 || !chave.startsWith("eyJ")) return null;
   try {
-    // Aceita tanto a URL base quanto uma URL com caminho (ex.: .../rest/v1/).
-    return { origem: new URL(url).origin, chave };
+    return JSON.parse(Buffer.from(partes[1], "base64url").toString("utf8")) as { role?: unknown; ref?: unknown };
   } catch {
     return null;
   }
+}
+
+/**
+ * Credencial administrativa do Storage. Aceita a chave secreta nova (sb_secret_…) ou o JWT legado
+ * com role service_role do MESMO projeto da URL. Recusa chave publishable/anon: ela não serve para
+ * operações administrativas (o RLS esconde o bucket e o Storage responde NoSuchBucket).
+ */
+function config(): ConfigStorage {
+  const url = limpar(process.env.NEXT_PUBLIC_SUPABASE_URL);
+  const chave = limpar(process.env.SUPABASE_SERVICE_ROLE_KEY);
+  if (!url || !chave) return { ok: false, problema: "ausente" };
+  let origem: URL;
+  try {
+    // Aceita tanto a URL base quanto uma URL com caminho (ex.: .../rest/v1/).
+    origem = new URL(url);
+  } catch {
+    return { ok: false, problema: "url_invalida" };
+  }
+  if (chave.startsWith("sb_publishable_")) return { ok: false, problema: "chave_publica" };
+  const jwt = payloadJwt(chave);
+  if (jwt) {
+    if (jwt.role !== "service_role") return { ok: false, problema: "jwt_sem_service_role" };
+    const refUrl = origem.hostname.endsWith(".supabase.co") ? origem.hostname.split(".")[0] : null;
+    if (refUrl && typeof jwt.ref === "string" && jwt.ref !== refUrl) return { ok: false, problema: "projeto_divergente" };
+  }
+  return { ok: true, origem: origem.origin, chave };
 }
 
 function cabecalhos(chave: string, extra: Record<string, string> = {}) {
@@ -81,8 +115,47 @@ function registrarFalha(operacao: OperacaoStorage, tipo: TipoFalha, e: unknown, 
   console.error("[storage] falha", JSON.stringify({ operacao, tipo, erro: nomeDaFalha(e), codigo: codigo ?? null }));
 }
 
-function registrarHttp(operacao: OperacaoStorage, status: number) {
-  console.error("[storage] http", JSON.stringify({ operacao, tipo: "http", status }));
+type CodigoStorage = "NoSuchBucket" | "AccessDenied" | "InvalidJWT" | "InvalidKey" | "InvalidRequest" | "InvalidBucketName"
+  | "TenantNotFound" | "DatabaseError" | "DatabaseTimeout" | "InternalError" | "SlowDown";
+
+// O Storage responde HTTP 400 tanto para bucket inexistente quanto para chave recusada;
+// a distinção vem no campo `code` do corpo. Só códigos desta lista vão ao log.
+const CODIGOS_STORAGE: ReadonlySet<string> = new Set<CodigoStorage>([
+  "NoSuchBucket", "AccessDenied", "InvalidJWT", "InvalidKey", "InvalidRequest", "InvalidBucketName",
+  "TenantNotFound", "DatabaseError", "DatabaseTimeout", "InternalError", "SlowDown",
+]);
+const LIMITE_CORPO_ERRO = 4096;
+
+function registrarHttp(operacao: OperacaoStorage, status: number, codigo?: CodigoStorage | null) {
+  const dados = codigo === undefined ? { operacao, tipo: "http", status } : { operacao, tipo: "http", status, codigo };
+  console.error("[storage] http", JSON.stringify(dados));
+}
+
+/**
+ * Lê o corpo de erro do Storage uma única vez e devolve somente o `code`, se for conhecido.
+ * O corpo, a mensagem e os demais campos são descartados. Nunca lança.
+ */
+async function codigoErroStorage(r: Response): Promise<CodigoStorage | null> {
+  try {
+    const tamanho = Number(r.headers.get("content-length"));
+    if (Number.isFinite(tamanho) && tamanho > LIMITE_CORPO_ERRO) {
+      await r.body?.cancel();
+      return null;
+    }
+    const corpo: unknown = JSON.parse((await r.text()).slice(0, LIMITE_CORPO_ERRO));
+    const code = corpo && typeof corpo === "object" ? (corpo as { code?: unknown }).code : undefined;
+    return typeof code === "string" && CODIGOS_STORAGE.has(code) ? (code as CodigoStorage) : null;
+  } catch {
+    return null; // corpo vazio, ilegível ou não-JSON
+  }
+}
+
+/**
+ * Erros de controle do Next.js (ex.: HangingPromiseRejectionError, quando uma pré-renderização
+ * termina com o fetch pendente) têm `digest` e não são falhas de rede: devem ser relançados intactos.
+ */
+function erroDeControleDoNext(e: unknown): boolean {
+  return !!e && typeof e === "object" && typeof (e as { digest?: unknown }).digest === "string";
 }
 
 /** Erro já higienizado: sem `cause`, sem a mensagem original. Seguro para as rotas registrarem. */
@@ -102,6 +175,7 @@ async function requisitar(operacao: OperacaoStorage, url: string, init: RequestI
   try {
     return await fetch(url, init);
   } catch (e) {
+    if (erroDeControleDoNext(e)) throw e; // não é falha do Storage; o Next trata
     const codigo = codigoDaFalha(e);
     const tipo = classificar(e, codigo);
     registrarFalha(operacao, tipo, e, codigo);
@@ -113,17 +187,36 @@ export type StatusStorage = { ativo: true; bucket: string } | { ativo: false; mo
 
 let cacheStatus: { valor: StatusStorage; ate: number } | null = null;
 
-/** Verifica se o Storage está pronto para uso (resultado guardado por 60 s). */
+const MOTIVO_CONFIG: Record<ProblemaCredencial, string> = {
+  ausente: "As variáveis do Supabase Storage não estão configuradas no servidor.",
+  url_invalida: "A URL do Supabase configurada no servidor é inválida.",
+  chave_publica: "A credencial do Storage configurada no servidor é pública; é necessária a chave secreta.",
+  jwt_sem_service_role: "A credencial do Storage configurada no servidor não é a chave secreta (service role).",
+  projeto_divergente: "A credencial do Storage pertence a outro projeto do Supabase.",
+};
+
+/**
+ * Verifica se o Storage está pronto para uso. Sucesso fica guardado por 60 s; falha, só por 10 s,
+ * para que um problema transitório não mantenha o aviso na tela.
+ */
 export async function statusStorage(): Promise<StatusStorage> {
+  // O status do Storage é dado de requisição: fica fora de pré-renderizações e prefetches de runtime.
+  // Sem isso, o fetch pendente de um prefetch abortado rejeitava (HangingPromiseRejectionError) e o
+  // "indisponível" resultante ficava no cache, aparecendo na navegação seguinte.
+  await connection();
   if (cacheStatus && cacheStatus.ate > Date.now()) return cacheStatus.valor;
+  // Se mesmo assim a renderização for interrompida pelo Next, o erro sobe sem tocar no cache.
   const valor = await verificar();
-  cacheStatus = { valor, ate: Date.now() + 60_000 };
+  cacheStatus = { valor, ate: Date.now() + (valor.ativo ? 60_000 : 10_000) };
   return valor;
 }
 
 async function verificar(): Promise<StatusStorage> {
   const c = config();
-  if (!c) return { ativo: false, motivo: "As variáveis do Supabase Storage não estão configuradas no servidor." };
+  if (!c.ok) {
+    console.error("[storage] config", JSON.stringify({ operacao: "verificar_bucket", tipo: "config", problema: c.problema }));
+    return { ativo: false, motivo: MOTIVO_CONFIG[c.problema] };
+  }
   const indisponivel: StatusStorage = { ativo: false, motivo: "Não foi possível contatar o Supabase Storage." };
   let r: Response;
   try {
@@ -131,12 +224,15 @@ async function verificar(): Promise<StatusStorage> {
       headers: cabecalhos(c.chave),
       cache: "no-store",
     });
-  } catch {
+  } catch (e) {
+    if (erroDeControleDoNext(e)) throw e; // sem gravar no cache de status
     return indisponivel; // já registrado por requisitar()
   }
-  if (!r.ok) registrarHttp("verificar_bucket", r.status); // 400 também ocorre com chave inválida
-  if (r.status === 404 || r.status === 400) return { ativo: false, motivo: `O bucket “${BUCKET}” não existe no Supabase Storage.` };
-  if (!r.ok) return { ativo: false, motivo: `O Supabase Storage respondeu ${r.status} ao verificar o bucket.` };
+  if (!r.ok) {
+    const codigo = await codigoErroStorage(r);
+    registrarHttp("verificar_bucket", r.status, codigo);
+    return motivoFalhaHttp(r.status, codigo);
+  }
   let b: { public?: boolean };
   try {
     b = (await r.json()) as { public?: boolean };
@@ -147,6 +243,17 @@ async function verificar(): Promise<StatusStorage> {
   // Falha fechada: bucket público desativa envio e download.
   if (b.public !== false) return { ativo: false, motivo: `O bucket “${BUCKET}” está público. Documentos de colaboradores exigem bucket privado.` };
   return { ativo: true, bucket: BUCKET };
+}
+
+/** Mensagem do painel por causa; sem detalhes da resposta, da chave ou do projeto. */
+function motivoFalhaHttp(status: number, codigo: CodigoStorage | null): StatusStorage {
+  if (codigo === "NoSuchBucket" || (codigo === null && status === 404)) {
+    return { ativo: false, motivo: `O bucket “${BUCKET}” não foi encontrado no Supabase Storage.` };
+  }
+  if (codigo === "AccessDenied" || codigo === "InvalidJWT" || codigo === "InvalidKey" || (codigo === null && (status === 401 || status === 403))) {
+    return { ativo: false, motivo: "O Supabase Storage recusou a credencial do servidor." };
+  }
+  return { ativo: false, motivo: `O Supabase Storage respondeu ${status} ao verificar o bucket.` };
 }
 
 // ───────────── Organização das chaves ─────────────
@@ -189,7 +296,7 @@ function caminho(chave: string) {
 /** Envia um arquivo. Não sobrescreve (x-upsert: false). */
 export async function enviarArquivo(chave: string, conteudo: ArrayBuffer, mime: string): Promise<void> {
   const c = config();
-  if (!c) throw new Error("Storage não configurado");
+  if (!c.ok) throw new Error("Storage não configurado");
   const r = await requisitar("enviar", `${c.origem}/storage/v1/object/${encodeURIComponent(BUCKET)}/${caminho(chave)}`, {
     method: "POST",
     headers: cabecalhos(c.chave, { "content-type": mime, "x-upsert": "false" }),
@@ -207,7 +314,7 @@ export async function enviarArquivo(chave: string, conteudo: ArrayBuffer, mime: 
  */
 export async function removerArquivoRecemEnviado(chave: string): Promise<void> {
   const c = config();
-  if (!c) return;
+  if (!c.ok) return;
   try {
     const r = await requisitar("remover", `${c.origem}/storage/v1/object/${encodeURIComponent(BUCKET)}/${caminho(chave)}`, {
       method: "DELETE",
@@ -229,7 +336,7 @@ export async function removerArquivoRecemEnviado(chave: string): Promise<void> {
  */
 export async function respostaDownload(chave: string, mime: string, nomeArquivo: string): Promise<Response> {
   const c = config();
-  if (!c) throw new Error("Storage não configurado");
+  if (!c.ok) throw new Error("Storage não configurado");
   const r = await requisitar("baixar", `${c.origem}/storage/v1/object/authenticated/${encodeURIComponent(BUCKET)}/${caminho(chave)}`, {
     headers: cabecalhos(c.chave),
     cache: "no-store",
