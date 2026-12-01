@@ -23,6 +23,17 @@ for (const linha of fs.readFileSync(arquivo, "utf8").split(/\r?\n/)) {
   if (m) env[m[1]] = limpar(m[2]);
 }
 
+// Variáveis marcadas como "Sensitive" na Vercel não são baixadas pelo `vercel env pull`: chegam como
+// placeholder. Testar com o placeholder daria um falso "credencial inválida"; por isso o script para.
+const PLACEHOLDER = /^\[?\s*(SENSITIVE|REDACTED|ENCRYPTED|HIDDEN)\s*\]?$|^\*{3,}$/i;
+const indisponiveis = ["NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_STORAGE_BUCKET"].filter((k) => PLACEHOLDER.test(env[k] ?? ""));
+if (indisponiveis.length) {
+  console.log(`Arquivo: ${arquivo}`);
+  console.log(`  INCONCLUSIVO  ${indisponiveis.join(", ")} veio como placeholder (variável Sensitive da Vercel).`);
+  console.log("  O valor real não está neste arquivo; nada foi testado e nada se conclui sobre a credencial.");
+  process.exit(2);
+}
+
 const url = env.NEXT_PUBLIC_SUPABASE_URL;
 const chave = env.SUPABASE_SERVICE_ROLE_KEY;
 const bucket = (env.SUPABASE_STORAGE_BUCKET ?? "").trim() || "documentos";
