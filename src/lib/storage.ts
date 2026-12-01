@@ -8,8 +8,9 @@ import { connection } from "next/server";
 
 const BUCKET = (process.env.SUPABASE_STORAGE_BUCKET ?? "").trim() || "documentos";
 
-type ProblemaCredencial = "ausente" | "url_invalida" | "chave_publica" | "jwt_sem_service_role" | "projeto_divergente";
-type ConfigStorage = { ok: true; origem: string; chave: string } | { ok: false; problema: ProblemaCredencial };
+type ProblemaCredencial = "ausente" | "url_invalida" | "chave_publica" | "formato_desconhecido" | "jwt_sem_service_role" | "projeto_divergente";
+type FormatoChave = "secreta" | "jwt";
+type ConfigStorage = { ok: true; origem: string; chave: string; formato: FormatoChave } | { ok: false; problema: ProblemaCredencial };
 
 /** Remove espaços, quebras de linha e aspas envolventes coladas por engano no painel. */
 function limpar(v: string | undefined): string {
@@ -44,17 +45,25 @@ function config(): ConfigStorage {
     return { ok: false, problema: "url_invalida" };
   }
   if (chave.startsWith("sb_publishable_")) return { ok: false, problema: "chave_publica" };
+  if (chave.startsWith("sb_secret_")) return { ok: true, origem: origem.origin, chave, formato: "secreta" };
   const jwt = payloadJwt(chave);
-  if (jwt) {
-    if (jwt.role !== "service_role") return { ok: false, problema: "jwt_sem_service_role" };
-    const refUrl = origem.hostname.endsWith(".supabase.co") ? origem.hostname.split(".")[0] : null;
-    if (refUrl && typeof jwt.ref === "string" && jwt.ref !== refUrl) return { ok: false, problema: "projeto_divergente" };
-  }
-  return { ok: true, origem: origem.origin, chave };
+  // Só existem dois formatos de chave administrativa; qualquer outra coisa (valor truncado, colado
+  // errado, chave de outro serviço) é recusada aqui em vez de virar um 400 opaco do Storage.
+  if (!jwt) return { ok: false, problema: "formato_desconhecido" };
+  if (jwt.role !== "service_role") return { ok: false, problema: "jwt_sem_service_role" };
+  const refUrl = origem.hostname.endsWith(".supabase.co") ? origem.hostname.split(".")[0] : null;
+  if (refUrl && typeof jwt.ref === "string" && jwt.ref !== refUrl) return { ok: false, problema: "projeto_divergente" };
+  return { ok: true, origem: origem.origin, chave, formato: "jwt" };
 }
 
-function cabecalhos(chave: string, extra: Record<string, string> = {}) {
-  return { Authorization: `Bearer ${chave}`, apikey: chave, ...extra };
+/**
+ * Cabeçalhos de autenticação conforme o formato da chave. A chave secreta nova (sb_secret_…) não é
+ * um JWT: vai só no `apikey`, e o gateway do Supabase gera o JWT de service_role para o Storage.
+ * O JWT legado vai no `apikey` e também como Bearer.
+ */
+function cabecalhos(c: { chave: string; formato: FormatoChave }, extra: Record<string, string> = {}) {
+  const auth: Record<string, string> = c.formato === "jwt" ? { apikey: c.chave, Authorization: `Bearer ${c.chave}` } : { apikey: c.chave };
+  return { ...auth, ...extra };
 }
 
 // ───────────── Diagnóstico seguro de falhas ─────────────
@@ -126,27 +135,39 @@ const CODIGOS_STORAGE: ReadonlySet<string> = new Set<CodigoStorage>([
 ]);
 const LIMITE_CORPO_ERRO = 4096;
 
-function registrarHttp(operacao: OperacaoStorage, status: number, codigo?: CodigoStorage | null) {
-  const dados = codigo === undefined ? { operacao, tipo: "http", status } : { operacao, tipo: "http", status, codigo };
+type ErroStorage = { codigo: CodigoStorage | null; statusCorpo: number | null };
+
+function registrarHttp(operacao: OperacaoStorage, status: number, erro?: ErroStorage) {
+  const dados = erro === undefined
+    ? { operacao, tipo: "http", status }
+    : { operacao, tipo: "http", status, codigo: erro.codigo, statusCorpo: erro.statusCorpo };
   console.error("[storage] http", JSON.stringify(dados));
 }
 
 /**
- * Lê o corpo de erro do Storage uma única vez e devolve somente o `code`, se for conhecido.
+ * Lê o corpo de erro do Storage uma única vez e devolve somente o `code` (se for conhecido) e o
+ * `statusCode` do corpo (se for um status HTTP de 3 dígitos). O Storage responde HTTP 400 com o
+ * status real no corpo ("404" para bucket inexistente, "403" para credencial recusada).
  * O corpo, a mensagem e os demais campos são descartados. Nunca lança.
  */
-async function codigoErroStorage(r: Response): Promise<CodigoStorage | null> {
+async function erroStorage(r: Response): Promise<ErroStorage> {
+  const vazio: ErroStorage = { codigo: null, statusCorpo: null };
   try {
     const tamanho = Number(r.headers.get("content-length"));
     if (Number.isFinite(tamanho) && tamanho > LIMITE_CORPO_ERRO) {
       await r.body?.cancel();
-      return null;
+      return vazio;
     }
     const corpo: unknown = JSON.parse((await r.text()).slice(0, LIMITE_CORPO_ERRO));
-    const code = corpo && typeof corpo === "object" ? (corpo as { code?: unknown }).code : undefined;
-    return typeof code === "string" && CODIGOS_STORAGE.has(code) ? (code as CodigoStorage) : null;
+    if (!corpo || typeof corpo !== "object") return vazio;
+    const { code, statusCode } = corpo as { code?: unknown; statusCode?: unknown };
+    const sc = typeof statusCode === "number" ? String(statusCode) : statusCode;
+    return {
+      codigo: typeof code === "string" && CODIGOS_STORAGE.has(code) ? (code as CodigoStorage) : null,
+      statusCorpo: typeof sc === "string" && /^[1-5]\d\d$/.test(sc) ? Number(sc) : null,
+    };
   } catch {
-    return null; // corpo vazio, ilegível ou não-JSON
+    return vazio; // corpo vazio, ilegível ou não-JSON
   }
 }
 
@@ -189,6 +210,7 @@ let cacheStatus: { valor: StatusStorage; ate: number } | null = null;
 
 const MOTIVO_CONFIG: Record<ProblemaCredencial, string> = {
   ausente: "As variáveis do Supabase Storage não estão configuradas no servidor.",
+  formato_desconhecido: "A credencial do Storage configurada no servidor não tem formato de chave do Supabase (sb_secret_… ou JWT service_role).",
   url_invalida: "A URL do Supabase configurada no servidor é inválida.",
   chave_publica: "A credencial do Storage configurada no servidor é pública; é necessária a chave secreta.",
   jwt_sem_service_role: "A credencial do Storage configurada no servidor não é a chave secreta (service role).",
@@ -221,7 +243,7 @@ async function verificar(): Promise<StatusStorage> {
   let r: Response;
   try {
     r = await requisitar("verificar_bucket", `${c.origem}/storage/v1/bucket/${encodeURIComponent(BUCKET)}`, {
-      headers: cabecalhos(c.chave),
+      headers: cabecalhos(c),
       cache: "no-store",
     });
   } catch (e) {
@@ -229,9 +251,9 @@ async function verificar(): Promise<StatusStorage> {
     return indisponivel; // já registrado por requisitar()
   }
   if (!r.ok) {
-    const codigo = await codigoErroStorage(r);
-    registrarHttp("verificar_bucket", r.status, codigo);
-    return motivoFalhaHttp(r.status, codigo);
+    const erro = await erroStorage(r);
+    registrarHttp("verificar_bucket", r.status, erro);
+    return motivoFalhaHttp(r.status, erro);
   }
   let b: { public?: boolean };
   try {
@@ -246,14 +268,18 @@ async function verificar(): Promise<StatusStorage> {
 }
 
 /** Mensagem do painel por causa; sem detalhes da resposta, da chave ou do projeto. */
-function motivoFalhaHttp(status: number, codigo: CodigoStorage | null): StatusStorage {
-  if (codigo === "NoSuchBucket" || (codigo === null && status === 404)) {
-    return { ativo: false, motivo: `O bucket “${BUCKET}” não foi encontrado no Supabase Storage.` };
+function motivoFalhaHttp(status: number, { codigo, statusCorpo }: ErroStorage): StatusStorage {
+  // Sem `code` conhecido, vale o status do corpo; sem ele, o status HTTP. Um 400 genérico
+  // não é tratado como bucket inexistente.
+  const efetivo = statusCorpo ?? status;
+  if (codigo === "NoSuchBucket" || (codigo === null && efetivo === 404)) {
+    return { ativo: false, motivo: `O bucket “${BUCKET}” não foi encontrado no Supabase Storage com a credencial do servidor (confira o nome do bucket e se a chave é a secreta do mesmo projeto).` };
   }
-  if (codigo === "AccessDenied" || codigo === "InvalidJWT" || codigo === "InvalidKey" || (codigo === null && (status === 401 || status === 403))) {
-    return { ativo: false, motivo: "O Supabase Storage recusou a credencial do servidor." };
+  if (codigo === "AccessDenied" || codigo === "InvalidJWT" || codigo === "InvalidKey" || (codigo === null && (efetivo === 401 || efetivo === 403))) {
+    return { ativo: false, motivo: "O Supabase Storage recusou a credencial do servidor (chave inválida, revogada ou de outro projeto)." };
   }
-  return { ativo: false, motivo: `O Supabase Storage respondeu ${status} ao verificar o bucket.` };
+  const detalhe = codigo ? `${status}, ${codigo}` : String(status);
+  return { ativo: false, motivo: `O Supabase Storage respondeu ${detalhe} ao verificar o bucket.` };
 }
 
 // ───────────── Organização das chaves ─────────────
@@ -299,7 +325,7 @@ export async function enviarArquivo(chave: string, conteudo: ArrayBuffer, mime: 
   if (!c.ok) throw new Error("Storage não configurado");
   const r = await requisitar("enviar", `${c.origem}/storage/v1/object/${encodeURIComponent(BUCKET)}/${caminho(chave)}`, {
     method: "POST",
-    headers: cabecalhos(c.chave, { "content-type": mime, "x-upsert": "false" }),
+    headers: cabecalhos(c, { "content-type": mime, "x-upsert": "false" }),
     body: conteudo,
   });
   if (!r.ok) {
@@ -318,7 +344,7 @@ export async function removerArquivoRecemEnviado(chave: string): Promise<void> {
   try {
     const r = await requisitar("remover", `${c.origem}/storage/v1/object/${encodeURIComponent(BUCKET)}/${caminho(chave)}`, {
       method: "DELETE",
-      headers: cabecalhos(c.chave),
+      headers: cabecalhos(c),
     });
     if (!r.ok) {
       registrarHttp("remover", r.status);
@@ -338,7 +364,7 @@ export async function respostaDownload(chave: string, mime: string, nomeArquivo:
   const c = config();
   if (!c.ok) throw new Error("Storage não configurado");
   const r = await requisitar("baixar", `${c.origem}/storage/v1/object/authenticated/${encodeURIComponent(BUCKET)}/${caminho(chave)}`, {
-    headers: cabecalhos(c.chave),
+    headers: cabecalhos(c),
     cache: "no-store",
   });
   if (!r.ok || !r.body) {

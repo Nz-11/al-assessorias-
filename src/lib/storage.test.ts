@@ -52,16 +52,16 @@ describe("statusStorage — respostas HTTP de erro", () => {
   test("HTTP 400 com NoSuchBucket → bucket não encontrado, código no log", async () => {
     simularFetch(async () => respostaJson(400, { statusCode: "404", error: "Bucket not found", message: "Bucket not found", code: "NoSuchBucket" }));
     const s = await (await carregar()).statusStorage();
-    assert.deepEqual(s, { ativo: false, motivo: "O bucket “documentos” não foi encontrado no Supabase Storage." });
-    assert.deepEqual(logs, ['[storage] http {"operacao":"verificar_bucket","tipo":"http","status":400,"codigo":"NoSuchBucket"}']);
+    assert.deepEqual(s, { ativo: false, motivo: "O bucket “documentos” não foi encontrado no Supabase Storage com a credencial do servidor (confira o nome do bucket e se a chave é a secreta do mesmo projeto)." });
+    assert.deepEqual(logs, ['[storage] http {"operacao":"verificar_bucket","tipo":"http","status":400,"codigo":"NoSuchBucket","statusCorpo":404}']);
     assertLogsSemDadosSensiveis("Bucket not found");
   });
 
   test("HTTP 400 com AccessDenied → credencial recusada, não 'bucket inexistente'", async () => {
     simularFetch(async () => respostaJson(400, { statusCode: "403", error: "Unauthorized", message: "Invalid Compact JWS", code: "AccessDenied" }));
     const s = await (await carregar()).statusStorage();
-    assert.deepEqual(s, { ativo: false, motivo: "O Supabase Storage recusou a credencial do servidor." });
-    assert.deepEqual(logs, ['[storage] http {"operacao":"verificar_bucket","tipo":"http","status":400,"codigo":"AccessDenied"}']);
+    assert.deepEqual(s, { ativo: false, motivo: "O Supabase Storage recusou a credencial do servidor (chave inválida, revogada ou de outro projeto)." });
+    assert.deepEqual(logs, ['[storage] http {"operacao":"verificar_bucket","tipo":"http","status":400,"codigo":"AccessDenied","statusCorpo":403}']);
     assertLogsSemDadosSensiveis("Invalid Compact JWS", "Unauthorized");
   });
 
@@ -69,7 +69,7 @@ describe("statusStorage — respostas HTTP de erro", () => {
     simularFetch(async () => respostaJson(400, { code: `vazou ${CHAVE_FALSA}`, message: `token ${CHAVE_FALSA}` }));
     const s = await (await carregar()).statusStorage();
     assert.deepEqual(s, { ativo: false, motivo: "O Supabase Storage respondeu 400 ao verificar o bucket." });
-    assert.deepEqual(logs, ['[storage] http {"operacao":"verificar_bucket","tipo":"http","status":400,"codigo":null}']);
+    assert.deepEqual(logs, ['[storage] http {"operacao":"verificar_bucket","tipo":"http","status":400,"codigo":null,"statusCorpo":null}']);
     assertLogsSemDadosSensiveis("vazou", "token");
   });
 
@@ -79,8 +79,34 @@ describe("statusStorage — respostas HTTP de erro", () => {
     simularFetch(async () => new Response("x".repeat(10_000), { status: 400, headers: { "content-length": "10000" } }));
     assert.deepEqual(await (await carregar()).statusStorage(), { ativo: false, motivo: "O Supabase Storage respondeu 400 ao verificar o bucket." });
     assert.equal(logs.length, 2);
-    assert.ok(logs.every((l) => l.endsWith('"codigo":null}')));
+    assert.ok(logs.every((l) => l.endsWith('"codigo":null,"statusCorpo":null}')));
     assertLogsSemDadosSensiveis("Bad Gateway", "xxxx");
+  });
+
+  test("código desconhecido: o statusCode do corpo decide (404 → bucket, 403 → credencial)", async () => {
+    simularFetch(async () => respostaJson(400, { statusCode: "404", code: "CodigoNovo" }));
+    assert.deepEqual(await (await carregar()).statusStorage(), { ativo: false, motivo: "O bucket “documentos” não foi encontrado no Supabase Storage com a credencial do servidor (confira o nome do bucket e se a chave é a secreta do mesmo projeto)." });
+    simularFetch(async () => respostaJson(400, { statusCode: 403, code: "CodigoNovo" }));
+    assert.deepEqual(await (await carregar()).statusStorage(), { ativo: false, motivo: "O Supabase Storage recusou a credencial do servidor (chave inválida, revogada ou de outro projeto)." });
+    simularFetch(async () => respostaJson(400, { statusCode: "4044", code: "CodigoNovo" }));
+    assert.deepEqual(await (await carregar()).statusStorage(), { ativo: false, motivo: "O Supabase Storage respondeu 400 ao verificar o bucket." });
+    assert.deepEqual(logs, [
+      '[storage] http {"operacao":"verificar_bucket","tipo":"http","status":400,"codigo":null,"statusCorpo":404}',
+      '[storage] http {"operacao":"verificar_bucket","tipo":"http","status":400,"codigo":null,"statusCorpo":403}',
+      '[storage] http {"operacao":"verificar_bucket","tipo":"http","status":400,"codigo":null,"statusCorpo":null}',
+    ]);
+  });
+
+  test("HTTP 401/403/404 sem corpo útil → mapeados pelo status HTTP", async () => {
+    for (const [status, motivo] of [[401, "O Supabase Storage recusou a credencial do servidor (chave inválida, revogada ou de outro projeto)."], [403, "O Supabase Storage recusou a credencial do servidor (chave inválida, revogada ou de outro projeto)."], [404, "O bucket “documentos” não foi encontrado no Supabase Storage com a credencial do servidor (confira o nome do bucket e se a chave é a secreta do mesmo projeto)."]] as const) {
+      simularFetch(async () => new Response("", { status }));
+      assert.deepEqual(await (await carregar()).statusStorage(), { ativo: false, motivo });
+    }
+  });
+
+  test("HTTP 400 com código conhecido não listado nos mapas → status e código na mensagem", async () => {
+    simularFetch(async () => respostaJson(400, { statusCode: "400", code: "InvalidBucketName" }));
+    assert.deepEqual(await (await carregar()).statusStorage(), { ativo: false, motivo: "O Supabase Storage respondeu 400, InvalidBucketName ao verificar o bucket." });
   });
 
   test("HTTP 200 com bucket privado → ativo, sem log", async () => {
@@ -208,11 +234,47 @@ describe("configuração e credenciais", () => {
     });
   }
 
-  test("JWT legado service_role do mesmo projeto é aceito", async () => {
-    simularFetch(async () => respostaJson(200, { id: "documentos", public: false }));
-    process.env.SUPABASE_SERVICE_ROLE_KEY = jwtFalso({ role: "service_role", ref: "projeto-teste" });
+  test("JWT legado service_role do mesmo projeto é aceito e vai como apikey + Bearer", async () => {
+    let h = new Headers();
+    globalThis.fetch = (async (_u: string, init: RequestInit) => { h = new Headers(init.headers); return respostaJson(200, { id: "documentos", public: false }); }) as unknown as typeof fetch;
+    const jwt = jwtFalso({ role: "service_role", ref: "projeto-teste" });
+    process.env.SUPABASE_SERVICE_ROLE_KEY = jwt;
     assert.deepEqual(await (await carregar()).statusStorage(), { ativo: true, bucket: "documentos" });
+    assert.equal(h.get("apikey"), jwt);
+    assert.equal(h.get("authorization"), `Bearer ${jwt}`);
   });
+
+  test("chave sb_secret_ (não é JWT) vai só no apikey, sem Authorization Bearer — em todas as operações", async () => {
+    const vistos: Headers[] = [];
+    globalThis.fetch = (async (_u: string, init: RequestInit) => {
+      vistos.push(new Headers(init.headers));
+      // 1ª chamada: verificação do bucket; as demais: envio, download e remoção.
+      return vistos.length === 1 ? respostaJson(200, { id: "documentos", public: false }) : new Response("conteudo", { status: 200 });
+    }) as unknown as typeof fetch;
+    const m = await carregar();
+    assert.deepEqual(await m.statusStorage(), { ativo: true, bucket: "documentos" });
+    await m.enviarArquivo("empresas/e1/empresa/a.pdf", new ArrayBuffer(4), "application/pdf");
+    await m.respostaDownload("empresas/e1/empresa/a.pdf", "application/pdf", "a.pdf");
+    await m.removerArquivoRecemEnviado("empresas/e1/empresa/a.pdf");
+    assert.equal(vistos.length, 4);
+    for (const h of vistos) {
+      assert.equal(h.get("apikey"), CHAVE_FALSA);
+      assert.equal(h.get("authorization"), null);
+    }
+  });
+
+  for (const [nome, valor] of [["valor truncado/sem formato", "abc123"], ["JWT malformado", "eyJ.quebrado"]] as const) {
+    test(`chave com formato desconhecido (${nome}) é recusada sem chamar o Storage`, async () => {
+      let chamou = false;
+      globalThis.fetch = (async () => { chamou = true; return respostaJson(200, {}); }) as unknown as typeof fetch;
+      process.env.SUPABASE_SERVICE_ROLE_KEY = valor;
+      const s = await (await carregar()).statusStorage();
+      assert.ok(!s.ativo && s.motivo.includes("não tem formato de chave do Supabase"));
+      assert.equal(chamou, false);
+      assert.deepEqual(logs, ['[storage] config {"operacao":"verificar_bucket","tipo":"config","problema":"formato_desconhecido"}']);
+      assertLogsSemDadosSensiveis(valor);
+    });
+  }
 
   test("falha não fica 60 s no cache (recupera após 10 s)", async () => {
     const agoraReal = Date.now;
