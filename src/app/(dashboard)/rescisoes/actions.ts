@@ -17,7 +17,15 @@ import {
   ROTULO_ETAPA_RESCISAO,
   ROTULO_TIPO_RESCISAO,
 } from "@/lib/rescisoes";
-import { schemaCancelarRescisao, schemaIdRescisao, schemaPagamentoRescisao, schemaRescisao, schemaValorRescisao } from "@/lib/validacao/rescisoes";
+import {
+  schemaAlterarRescisao,
+  schemaCancelarRescisao,
+  schemaCorrigirDatasRescisao,
+  schemaIdRescisao,
+  schemaPagamentoRescisao,
+  schemaRescisao,
+  schemaValorRescisao,
+} from "@/lib/validacao/rescisoes";
 import type { UsuarioAtual } from "@/lib/sessao";
 import { sincronizarAlertasEmpresa } from "@/lib/alertas-geracao";
 import { colaboradorSemMudanca, MSG_COLABORADOR_MUDOU } from "@/lib/colaborador-servidor";
@@ -169,4 +177,145 @@ export const cancelarRescisao = acao({ schema: schemaCancelarRescisao, perfis: [
   }
   await concluir(r.empresaId);
   return { ok: true as const, mensagem: "Processo cancelado. O colaborador segue ativo." };
+});
+
+// ───────────── Alteração e correção de datas ─────────────
+
+type Valor = Date | string | number | null;
+const igual = (x: Valor, y: Valor) => (x instanceof Date && y instanceof Date ? x.getTime() === y.getTime() : x === y);
+const dataOuVazio = (d: Date | null) => (d ? formatarData(d) : "—");
+
+/** Campos que mudaram, no formato { antes, depois } para a auditoria. */
+function diferencas<T extends Record<string, Valor>>(antes: T, depois: T) {
+  const chaves = (Object.keys(depois) as (keyof T)[]).filter((k) => !igual(antes[k], depois[k]));
+  return {
+    chaves,
+    antes: Object.fromEntries(chaves.map((k) => [k, antes[k]])),
+    depois: Object.fromEntries(chaves.map((k) => [k, depois[k]])),
+  };
+}
+
+const MSG_RESCISAO_MUDOU = "A rescisão foi alterada por outra pessoa. Recarregue a página.";
+
+/** Alterar tipo, aviso, datas e observação de um processo em aberto e ainda não pago. */
+export const alterarRescisao = acao({ schema: schemaAlterarRescisao, perfis: [...EQUIPE] }, async (d, usuario) => {
+  const r = await rescisaoDoUsuario(usuario, d.id);
+  if (!eRescisaoAberta(r.etapa)) throw new ErroNegocio("Somente processos em aberto podem ser alterados. Para ajustar datas, use “Corrigir datas”.");
+  if (r.pagoEm) throw new ErroNegocio("O pagamento já foi registrado. Para ajustar datas, use “Corrigir datas”.");
+  const c = await db.colaborador.findUnique({ where: { id: r.colaboradorId }, select: { situacao: true, dataAdmissao: true } });
+  if (!c) throw new ErroNegocio("Colaborador não encontrado.");
+  if (d.tipo === "TERMINO_EXPERIENCIA" && c.situacao !== "EXPERIENCIA") return erroCampo("tipo", "O colaborador não está em contrato de experiência.");
+
+  const aviso = avisoAplicavel(d.tipo);
+  const ultimoDia = deIso(d.ultimoDia);
+  const dataAviso = aviso && d.dataAviso ? deIso(d.dataAviso) : null;
+  if (dataAviso && dataAviso < c.dataAdmissao) return erroCampo("dataAviso", "Data anterior à admissão.");
+  if (ultimoDia < c.dataAdmissao) return erroCampo("ultimoDia", "Data anterior à admissão.");
+
+  const novo = {
+    tipo: d.tipo as string,
+    avisoPrevio: (aviso ? d.avisoPrevio : "NAO_SE_APLICA") as string,
+    dataAviso,
+    diasAviso: aviso ? d.diasAviso : null,
+    ultimoDia,
+    prazoPagamento: prazoPagamentoRescisao(ultimoDia),
+    observacao: d.observacao || null,
+  };
+  const atual = { tipo: r.tipo as string, avisoPrevio: r.avisoPrevio as string, dataAviso: r.dataAviso, diasAviso: r.diasAviso, ultimoDia: r.ultimoDia, prazoPagamento: r.prazoPagamento, observacao: r.observacao };
+  const dif = diferencas(atual, novo);
+  if (!dif.chaves.length) return { ok: true as const, mensagem: "Nenhuma alteração." };
+
+  await db.$transaction(async (tx) => {
+    // A situação lida acima (experiência) não pode ter mudado.
+    if (!(await colaboradorSemMudanca(tx, r.colaboradorId, { empresaId: r.empresaId, situacao: c.situacao }, "compartilhado"))) throw new ErroNegocio(MSG_COLABORADOR_MUDOU);
+    const u = await tx.rescisao.updateMany({
+      where: { id: r.id, etapa: r.etapa, pagoEm: null, atualizadoEm: r.atualizadoEm },
+      data: { ...novo, tipo: d.tipo, avisoPrevio: aviso ? d.avisoPrevio : "NAO_SE_APLICA" },
+    });
+    if (u.count === 0) throw new ErroNegocio(MSG_RESCISAO_MUDOU);
+    await registrarAuditoria(
+      { usuarioId: usuario.id, empresaId: r.empresaId, entidade: "Rescisao", entidadeId: r.id, acao: "ATUALIZAR", antes: dif.antes, depois: { ...dif.depois, descricao: "Dados do desligamento alterados" } },
+      tx,
+    );
+    if (dif.chaves.includes("tipo") || dif.chaves.includes("ultimoDia")) {
+      await tx.historicoColaborador.create({
+        data: {
+          colaboradorId: r.colaboradorId,
+          data: hoje(),
+          tipo: "RESCISAO",
+          usuarioId: usuario.id,
+          descricao: `Desligamento alterado: ${ROTULO_TIPO_RESCISAO[d.tipo]} · último dia ${formatarData(ultimoDia)}.`,
+        },
+      });
+    }
+  });
+  await concluir(r.empresaId);
+  return { ok: true as const, mensagem: "Desligamento alterado." };
+});
+
+/**
+ * Corrigir datas (aviso, último dia, pagamento) de qualquer processo não cancelado, inclusive
+ * pago ou concluído. Exige motivo. Se o desligamento já foi concluído, corrige também a data de
+ * desligamento do colaborador e o registro de desligamento no histórico.
+ */
+export const corrigirDatasRescisao = acao({ schema: schemaCorrigirDatasRescisao, perfis: [...EQUIPE] }, async (d, usuario) => {
+  const r = await rescisaoDoUsuario(usuario, d.id);
+  if (r.etapa === "CANCELADA") throw new ErroNegocio("Processo cancelado: não há datas a corrigir.");
+  const c = await db.colaborador.findUnique({ where: { id: r.colaboradorId }, select: { situacao: true, dataAdmissao: true, empresaId: true } });
+  if (!c) throw new ErroNegocio("Colaborador não encontrado.");
+
+  const dataHoje = hoje();
+  const concluida = r.etapa === "HOMOLOGADA";
+  const aviso = avisoAplicavel(r.tipo);
+  if (aviso && !d.dataAviso) return erroCampo("dataAviso", "Informe a data do aviso.");
+  const dataAviso = aviso && d.dataAviso ? deIso(d.dataAviso) : null;
+  const ultimoDia = deIso(d.ultimoDia);
+  if (dataAviso && dataAviso < c.dataAdmissao) return erroCampo("dataAviso", "Data anterior à admissão.");
+  if (ultimoDia < c.dataAdmissao) return erroCampo("ultimoDia", "Data anterior à admissão.");
+  if (concluida && ultimoDia > dataHoje) return erroCampo("ultimoDia", "O desligamento já foi concluído: o último dia não pode ser uma data futura.");
+
+  let pagoEm: Date | null = null;
+  if (r.pagoEm) {
+    if (!d.pagoEm) return erroCampo("pagoEm", "Informe a data do pagamento.");
+    pagoEm = deIso(d.pagoEm);
+    if (pagoEm > dataHoje) return erroCampo("pagoEm", "A data do pagamento não pode ser futura.");
+  }
+
+  const novo = { dataAviso, ultimoDia, prazoPagamento: prazoPagamentoRescisao(ultimoDia), pagoEm };
+  const dif = diferencas({ dataAviso: r.dataAviso, ultimoDia: r.ultimoDia, prazoPagamento: r.prazoPagamento, pagoEm: r.pagoEm }, novo);
+  if (!dif.chaves.length) return { ok: false as const, erro: "As datas informadas são iguais às atuais." };
+
+  const ROTULOS: Record<string, string> = { dataAviso: "aviso", ultimoDia: "último dia", pagoEm: "pagamento" };
+  const resumo = dif.chaves
+    .filter((k) => k in ROTULOS)
+    .map((k) => `${ROTULOS[k as string]} ${dataOuVazio(dif.antes[k as string] as Date | null)} → ${dataOuVazio(dif.depois[k as string] as Date | null)}`)
+    .join("; ");
+  const mudouUltimoDia = dif.chaves.includes("ultimoDia");
+
+  await db.$transaction(async (tx) => {
+    if (!(await colaboradorSemMudanca(tx, r.colaboradorId, { empresaId: c.empresaId, situacao: c.situacao }, "alteracao"))) {
+      throw new ErroNegocio(MSG_COLABORADOR_MUDOU);
+    }
+    const u = await tx.rescisao.updateMany({ where: { id: r.id, etapa: r.etapa, atualizadoEm: r.atualizadoEm }, data: novo });
+    if (u.count === 0) throw new ErroNegocio(MSG_RESCISAO_MUDOU);
+    await registrarAuditoria(
+      { usuarioId: usuario.id, empresaId: r.empresaId, entidade: "Rescisao", entidadeId: r.id, acao: "ATUALIZAR", antes: dif.antes, depois: { ...dif.depois, motivo: d.motivo, descricao: `Datas corrigidas: ${resumo}` } },
+      tx,
+    );
+
+    if (concluida && mudouUltimoDia && c.situacao === "DESLIGADO") {
+      await tx.colaborador.update({ where: { id: r.colaboradorId }, data: { dataDesligamento: ultimoDia } });
+      await tx.historicoColaborador.updateMany({ where: { colaboradorId: r.colaboradorId, tipo: "DESLIGAMENTO", data: r.ultimoDia }, data: { data: ultimoDia } });
+      await registrarAuditoria(
+        { usuarioId: usuario.id, empresaId: r.empresaId, entidade: "Colaborador", entidadeId: r.colaboradorId, acao: "ATUALIZAR", antes: { dataDesligamento: r.ultimoDia }, depois: { dataDesligamento: ultimoDia, motivo: d.motivo } },
+        tx,
+      );
+    }
+
+    await tx.historicoColaborador.create({
+      data: { colaboradorId: r.colaboradorId, data: dataHoje, tipo: "RESCISAO", usuarioId: usuario.id, descricao: `Datas do desligamento corrigidas (${resumo}). Motivo: ${d.motivo}` },
+    });
+  });
+  await concluir(r.empresaId);
+  return { ok: true as const, mensagem: "Datas corrigidas." };
 });

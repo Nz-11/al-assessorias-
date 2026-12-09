@@ -143,6 +143,8 @@ describe("auditoria estática: gravações ligadas ao colaborador conferem a lin
     ["app/(dashboard)/ferias/actions.ts", "registrarRetorno", "alteracao"],
     ["app/(dashboard)/rescisoes/actions.ts", "abrirRescisao", "compartilhado"],
     ["app/(dashboard)/rescisoes/actions.ts", "concluirRescisao", "alteracao"],
+    ["app/(dashboard)/rescisoes/actions.ts", "alterarRescisao", "compartilhado"],
+    ["app/(dashboard)/rescisoes/actions.ts", "corrigirDatasRescisao", "alteracao"],
     ["app/(dashboard)/ponto/actions.ts", "alterarJornada", "alteracao"],
     ["app/(dashboard)/ponto/actions.ts", "salvarApuracao", "compartilhado"],
   ];

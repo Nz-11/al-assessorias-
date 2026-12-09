@@ -26,6 +26,7 @@ import { StatusBadge } from "@/components/status-badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { EnviarDocumento } from "../../documentos/componentes";
 import { AvancarRescisao, CancelarRescisao, ConcluirRescisao, InformarValor, RegistrarPagamento } from "./acoes";
+import { AlterarRescisao, CorrigirDatasRescisao } from "./editar";
 
 export const metadata: Metadata = { title: "Rescisão" };
 
@@ -167,15 +168,43 @@ export default async function Pagina({ params, searchParams }: PageProps<"/resci
         </div>
         <div className="space-y-6">
           <Card>
-            <CardHeader>
+            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
               <CardTitle className="text-base">Dados do desligamento</CardTitle>
+              {r.etapa !== "CANCELADA" && (
+                <div className="flex flex-wrap gap-2">
+                  {aberta && !r.pagoEm && (
+                    <AlterarRescisao
+                      emExperiencia={r.colaborador.situacao === "EXPERIENCIA"}
+                      atual={{
+                        id: r.id,
+                        tipo: r.tipo,
+                        avisoPrevio: r.avisoPrevio,
+                        dataAviso: paraIso(r.dataAviso),
+                        diasAviso: r.diasAviso,
+                        ultimoDia: paraIso(r.ultimoDia),
+                        observacao: r.observacao ?? "",
+                      }}
+                    />
+                  )}
+                  <CorrigirDatasRescisao
+                    id={r.id}
+                    atual={{ dataAviso: paraIso(r.dataAviso), ultimoDia: paraIso(r.ultimoDia), pagoEm: paraIso(r.pagoEm) }}
+                    temAviso={avisoAplicavel(r.tipo)}
+                    temPagamento={!!r.pagoEm}
+                    concluida={r.etapa === "HOMOLOGADA"}
+                    hojeIso={paraIso(dataHoje)}
+                  />
+                </div>
+              )}
             </CardHeader>
             <CardContent>
               <dl className="grid grid-cols-2 gap-4 text-sm">
                 <Item rotulo="Admissão">{formatarData(r.colaborador.dataAdmissao)}</Item>
                 <Item rotulo="Último dia">{formatarData(r.ultimoDia)}</Item>
                 <Item rotulo="Aviso prévio">{ROTULO_AVISO[r.avisoPrevio]}</Item>
+                <Item rotulo="Data do aviso">{r.dataAviso ? `${formatarData(r.dataAviso)}${r.diasAviso ? ` · ${r.diasAviso} dias` : ""}` : null}</Item>
                 <Item rotulo="Prazo de pagamento">{formatarData(r.prazoPagamento)}</Item>
+                <Item rotulo="Pago em">{r.pagoEm ? formatarData(r.pagoEm) : null}</Item>
                 <Item rotulo="Cargo">{r.colaborador.cargo}</Item>
                 <Item rotulo="Matrícula">{r.colaborador.matricula}</Item>
                 {r.observacao && (
