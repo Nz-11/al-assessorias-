@@ -7,7 +7,7 @@ import { registrarAuditoria } from "@/lib/auditoria";
 import { podeAcessarEmpresa } from "@/lib/escopo";
 import { deIso, formatarData, hoje, paraIso, somarDias } from "@/lib/datas";
 import { criarFeriados } from "@/lib/obrigacoes";
-import { situacaoAntesDaUltimaMudanca } from "@/lib/colaborador-servidor";
+import { colaboradorSemMudanca, MSG_COLABORADOR_MUDOU, situacaoAntesDaUltimaMudanca } from "@/lib/colaborador-servidor";
 import { situacaoAoRetornar } from "@/lib/situacao";
 import { periodosAquisitivos, prazosFerias, PROXIMO_STATUS_FERIAS, ROTULO_STATUS_FERIAS, ROTULO_TIPO_AFASTAMENTO, validarProgramacao } from "@/lib/ferias";
 import {
@@ -77,6 +77,7 @@ export const programarFerias = acao({ schema: schemaFerias, perfis: [...EQUIPE] 
   if (afastado) return erroCampo("inicio", `Há afastamento registrado desde ${formatarData(afastado.inicio)} neste intervalo.`);
 
   const id = await db.$transaction(async (tx) => {
+    if (!(await colaboradorSemMudanca(tx, c.id, { empresaId: c.empresaId, situacao: c.situacao }, "compartilhado"))) throw new ErroNegocio(MSG_COLABORADOR_MUDOU);
     const pa = await tx.periodoAquisitivo.upsert({
       where: { colaboradorId_inicio: { colaboradorId: c.id, inicio: periodo.inicio } },
       create: { colaboradorId: c.id, inicio: periodo.inicio, fim: periodo.fim, limiteConcessivo: periodo.limiteConcessivo },
@@ -126,6 +127,9 @@ export const alterarStatusFerias = acao({ schema: schemaStatusFerias, perfis: [.
   if (d.para === "EM_GOZO" && f.colaborador.situacao === "AFASTADO") throw new ErroNegocio("Colaborador está afastado. Registre o retorno antes.");
 
   await db.$transaction(async (tx) => {
+    if (!(await colaboradorSemMudanca(tx, f.colaboradorId, { empresaId: f.empresaId, situacao: f.colaborador.situacao }, "alteracao"))) {
+      throw new ErroNegocio(MSG_COLABORADOR_MUDOU);
+    }
     const r = await tx.ferias.updateMany({ where: { id: f.id, status: f.status }, data: { status: d.para } });
     if (r.count === 0) throw new ErroNegocio("As férias foram alteradas por outra pessoa. Recarregue a página.");
     await registrarAuditoria({ usuarioId: usuario.id, empresaId: f.empresaId, entidade: "Ferias", entidadeId: f.id, acao: "STATUS", antes: { status: f.status }, depois: { status: d.para } }, tx);
@@ -194,6 +198,7 @@ export const registrarAfastamento = acao({ schema: schemaAfastamento, perfis: [.
   };
 
   await db.$transaction(async (tx) => {
+    if (!(await colaboradorSemMudanca(tx, c.id, { empresaId: c.empresaId, situacao: c.situacao }, "alteracao"))) throw new ErroNegocio(MSG_COLABORADOR_MUDOU);
     const a = await tx.afastamento.create({ data: dados });
     await tx.colaborador.update({ where: { id: c.id }, data: { situacao: "AFASTADO" } });
     await registrarAuditoria({ usuarioId: usuario.id, empresaId: c.empresaId, entidade: "Afastamento", entidadeId: a.id, acao: "CRIAR", depois: dados }, tx);
@@ -244,6 +249,9 @@ export const registrarRetorno = acao({ schema: schemaRetornoEfetivo, perfis: [..
   if (retorno <= a.inicio) return erroCampo("retornoEfetivo", "O retorno deve ser depois do início.");
   if (retorno > dataHoje) return erroCampo("retornoEfetivo", "Registre o retorno no dia em que ele acontecer.");
   await db.$transaction(async (tx) => {
+    if (!(await colaboradorSemMudanca(tx, a.colaboradorId, { empresaId: a.empresaId, situacao: a.colaborador.situacao }, "alteracao"))) {
+      throw new ErroNegocio(MSG_COLABORADOR_MUDOU);
+    }
     await tx.afastamento.update({ where: { id: a.id }, data: { retornoEfetivo: retorno } });
     await registrarAuditoria({ usuarioId: usuario.id, empresaId: a.empresaId, entidade: "Afastamento", entidadeId: a.id, acao: "STATUS", antes: { retornoEfetivo: null }, depois: { retornoEfetivo: retorno } }, tx);
     if (a.colaborador.situacao === "AFASTADO") {

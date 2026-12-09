@@ -11,6 +11,8 @@ import { chaveDocumento, corpoExcedeLimite, enviarArquivo, mimeDeclaradoConfere,
 import { schemaEnvioDocumento } from "@/lib/validacao/upload";
 import { sincronizarAlertasEmpresa } from "@/lib/alertas-geracao";
 
+class ColaboradorMudou extends Error {}
+
 const erro = (status: number, mensagem: string, campos?: Record<string, string[]>) => Response.json({ ok: false, erro: mensagem, campos }, { status });
 
 /** Envio de documento (multipart). Só funciona com o Storage configurado e bucket privado. */
@@ -83,14 +85,21 @@ export async function POST(req: Request) {
   let doc;
   try {
     doc = await db.$transaction(async (tx) => {
+      if (dados.colaboradorId) {
+        // Trava compartilhada: espera uma troca de empresa ou exclusão em curso e confere de novo
+        // a empresa, para o documento não ficar gravado na empresa antiga do colaborador.
+        const linha = await tx.$queryRaw<{ empresaId: string }[]>`SELECT "empresaId" FROM "Colaborador" WHERE "id" = ${dados.colaboradorId} FOR SHARE`;
+        if (linha[0]?.empresaId !== dados.empresaId) throw new ColaboradorMudou();
+      }
       const r = await tx.documento.create({ data: dados });
       await registrarAuditoria({ usuarioId: usuario.id, empresaId: d.empresaId, entidade: "Documento", entidadeId: r.id, acao: "CRIAR", depois: { ...dados, storageKey: undefined } }, tx);
       return r;
     });
   } catch (e) {
     // Sem registro no banco o arquivo ficaria órfão no bucket: desfaz o envio desta requisição.
-    console.error("[documentos] gravação", e);
     await removerArquivoRecemEnviado(chave);
+    if (e instanceof ColaboradorMudou) return erro(409, "O colaborador mudou de empresa ou foi excluído durante o envio. O envio foi desfeito.");
+    console.error("[documentos] gravação", e);
     return erro(500, "Não foi possível registrar o documento. O envio foi desfeito.");
   }
 

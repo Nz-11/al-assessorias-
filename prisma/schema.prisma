@@ -362,7 +362,8 @@ model Colaborador {
 model Dependente {
   id             String      @id @default(cuid())
   colaboradorId  String
-  colaborador    Colaborador @relation(fields: [colaboradorId], references: [id], onDelete: Cascade)
+  // RESTRICT (migration 20261209000000): excluir o colaborador exige remover antes os dependentes, explicitamente.
+  colaborador    Colaborador @relation(fields: [colaboradorId], references: [id], onDelete: Restrict)
   nome           String
   cpf            String? // sensível
   dataNascimento DateTime    @db.Date
@@ -378,7 +379,8 @@ model Dependente {
 model HistoricoColaborador {
   id            String      @id @default(cuid())
   colaboradorId String
-  colaborador   Colaborador @relation(fields: [colaboradorId], references: [id], onDelete: Cascade)
+  // RESTRICT (migration 20261209000000): o histórico nunca é apagado junto com o colaborador sem uma regra explícita.
+  colaborador   Colaborador @relation(fields: [colaboradorId], references: [id], onDelete: Restrict)
   data          DateTime    @db.Date
   tipo          String
   descricao     String

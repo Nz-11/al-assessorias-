@@ -1,4 +1,5 @@
 import "server-only";
+import { createHash } from "node:crypto";
 import { connection } from "next/server";
 
 // Supabase Storage via API REST (sem SDK). A service role key fica só no servidor:
@@ -71,7 +72,7 @@ function cabecalhos(c: { chave: string; formato: FormatoChave }, extra: Record<s
 // Nunca a mensagem da exceção (um cabeçalho inválido faz o fetch repetir o valor — a chave —
 // na mensagem), nem URL, host, cabeçalhos, chave ou conteúdo. Busca nos logs: "[storage]".
 
-type OperacaoStorage = "verificar_bucket" | "enviar" | "remover" | "baixar";
+type OperacaoStorage = "verificar_bucket" | "enviar" | "remover" | "baixar" | "copiar" | "ler" | "listar";
 type TipoFalha = "dns" | "tls" | "conexao" | "timeout" | "cabecalho_invalido" | "url_invalida" | "resposta_invalida" | "desconhecida";
 
 const CODIGOS_DNS = new Set(["ENOTFOUND", "EAI_AGAIN", "EAI_FAIL", "EAI_NODATA", "EAI_NONAME"]);
@@ -354,6 +355,166 @@ export async function removerArquivoRecemEnviado(chave: string): Promise<void> {
     // Diagnóstico técnico já registrado por requisitar(); a exceção original não é logada.
     console.error("[storage] erro ao remover arquivo órfão", chave);
   }
+}
+
+/**
+ * Chave do mesmo arquivo na pasta de outra empresa (troca de empresa por correção de cadastro).
+ * Mantém o nome do objeto ({uuid}.{ext}); recusa chaves fora do padrão em vez de adivinhar.
+ */
+export function chaveDocumentoNaEmpresa(chaveAtual: string, empresaId: string, colaboradorId: string): string {
+  const nome = chaveAtual.split("/").pop() ?? "";
+  const m = /^([A-Za-z0-9_-]{1,64})\.([a-z0-9]{1,8})$/i.exec(nome);
+  if (!m) throw new Error("Chave de documento fora do padrão.");
+  return chaveDocumento(empresaId, colaboradorId, m[2].toLowerCase(), m[1]);
+}
+
+/** Pasta dos arquivos de um colaborador (sem barra final), usada para listar objetos. */
+export function pastaColaborador(empresaId: string, colaboradorId: string): string {
+  return `empresas/${segmento(empresaId)}/colaboradores/${segmento(colaboradorId)}`;
+}
+
+/** Copia um objeto dentro do bucket. Não sobrescreve: falha se o destino já existir. */
+export async function copiarArquivo(origem: string, destino: string): Promise<void> {
+  const c = config();
+  if (!c.ok) throw new Error("Storage não configurado");
+  const r = await requisitar("copiar", `${c.origem}/storage/v1/object/copy`, {
+    method: "POST",
+    headers: cabecalhos(c, { "content-type": "application/json" }),
+    body: JSON.stringify({ bucketId: BUCKET, sourceKey: origem, destinationKey: destino }),
+    cache: "no-store",
+  });
+  if (!r.ok) {
+    registrarHttp("copiar", r.status, await erroStorage(r));
+    throw new Error(`Falha ao copiar no Storage (${r.status})`);
+  }
+}
+
+const LIMITE_LEITURA = 12 * 1024 * 1024;
+
+/**
+ * Lê um objeto pelo mesmo caminho autenticado usado no download e devolve tamanho e SHA-256.
+ * Serve para conferir uma cópia antes de apontar os registros para ela.
+ */
+export async function conferirArquivo(chave: string): Promise<{ tamanho: number; sha256: string }> {
+  const c = config();
+  if (!c.ok) throw new Error("Storage não configurado");
+  const r = await requisitar("ler", `${c.origem}/storage/v1/object/authenticated/${encodeURIComponent(BUCKET)}/${caminho(chave)}`, {
+    headers: cabecalhos(c),
+    cache: "no-store",
+  });
+  if (!r.ok) {
+    registrarHttp("ler", r.status, await erroStorage(r));
+    throw new Error(`Falha ao ler o arquivo do Storage (${r.status})`);
+  }
+  const declarado = Number(r.headers.get("content-length"));
+  if (Number.isFinite(declarado) && declarado > LIMITE_LEITURA) {
+    await r.body?.cancel();
+    throw new Error("Arquivo acima do limite de conferência");
+  }
+  const bytes = new Uint8Array(await r.arrayBuffer());
+  if (bytes.byteLength > LIMITE_LEITURA) throw new Error("Arquivo acima do limite de conferência");
+  return { tamanho: bytes.byteLength, sha256: createHash("sha256").update(bytes).digest("hex") };
+}
+
+/**
+ * Remove um objeto e informa se conseguiu. Uso restrito: apagar o ORIGINAL de um arquivo que já
+ * foi copiado, conferido e para o qual os registros já apontam (troca de empresa concluída).
+ * Nunca lança; o chamador registra a pendência quando o resultado é false.
+ */
+export async function removerArquivoMovido(chave: string): Promise<boolean> {
+  const c = config();
+  if (!c.ok) return false;
+  try {
+    const r = await requisitar("remover", `${c.origem}/storage/v1/object/${encodeURIComponent(BUCKET)}/${caminho(chave)}`, {
+      method: "DELETE",
+      headers: cabecalhos(c),
+    });
+    if (!r.ok) registrarHttp("remover", r.status, await erroStorage(r));
+    return r.ok;
+  } catch {
+    return false; // diagnóstico já registrado por requisitar()
+  }
+}
+
+const POR_PAGINA = 100;
+const MAX_OBJETOS = 10_000;
+const MAX_PAGINAS = 200;
+const MAX_PROFUNDIDADE = 8;
+const NOME_OBJETO = /^[^/]{1,1024}$/;
+
+/** A listagem não pôde ser feita por inteiro (erro, resposta estranha ou limite de segurança). */
+export class ListagemIncompleta extends Error {
+  constructor(motivo: string) {
+    super(`Listagem do Storage incompleta: ${motivo}`);
+    this.name = "ListagemIncompleta";
+  }
+}
+
+/**
+ * Todos os arquivos dentro de uma pasta, inclusive em subpastas, com o caminho relativo à pasta.
+ * Percorre todas as páginas (offset) de cada pasta. Qualquer erro, resposta fora do formato ou
+ * limite de segurança atingido LANÇA: quem decide com base na lista (ex.: exclusão) deve tratar
+ * a falha como "não verificado", nunca como "pasta vazia".
+ */
+export async function listarArquivos(pasta: string): Promise<string[]> {
+  const c = config();
+  if (!c.ok) throw new ListagemIncompleta("Storage não configurado");
+  const arquivos: string[] = [];
+  let paginas = 0;
+
+  const pagina = async (prefixo: string, offset: number): Promise<unknown[]> => {
+    if (++paginas > MAX_PAGINAS) throw new ListagemIncompleta("limite de páginas atingido");
+    let r: Response;
+    try {
+      r = await requisitar("listar", `${c.origem}/storage/v1/object/list/${encodeURIComponent(BUCKET)}`, {
+        method: "POST",
+        headers: cabecalhos(c, { "content-type": "application/json" }),
+        body: JSON.stringify({ prefix: prefixo, limit: POR_PAGINA, offset, sortBy: { column: "name", order: "asc" } }),
+        cache: "no-store",
+      });
+    } catch {
+      throw new ListagemIncompleta("falha de rede"); // diagnóstico já registrado por requisitar()
+    }
+    if (!r.ok) {
+      registrarHttp("listar", r.status, await erroStorage(r));
+      throw new ListagemIncompleta(`HTTP ${r.status}`);
+    }
+    let lista: unknown;
+    try {
+      lista = await r.json();
+    } catch (e) {
+      registrarFalha("listar", "resposta_invalida", e, codigoDaFalha(e));
+      throw new ListagemIncompleta("resposta inválida");
+    }
+    if (!Array.isArray(lista) || lista.length > POR_PAGINA) throw new ListagemIncompleta("resposta inválida");
+    return lista;
+  };
+
+  const percorrer = async (prefixo: string, relativo: string, profundidade: number): Promise<void> => {
+    if (profundidade > MAX_PROFUNDIDADE) throw new ListagemIncompleta("subpastas demais");
+    for (let offset = 0; ; offset += POR_PAGINA) {
+      const itens = await pagina(prefixo, offset);
+      for (const item of itens) {
+        const { name, id } = (item && typeof item === "object" ? item : {}) as { name?: unknown; id?: unknown };
+        if (typeof name !== "string" || !NOME_OBJETO.test(name)) throw new ListagemIncompleta("item sem nome válido");
+        // O Storage cria ".emptyFolderPlaceholder" em pastas vazias: não é arquivo.
+        if (name === ".emptyFolderPlaceholder") continue;
+        const caminhoRelativo = relativo ? `${relativo}/${name}` : name;
+        if (id === null) {
+          await percorrer(`${prefixo}/${name}`, caminhoRelativo, profundidade + 1); // subpasta
+        } else if (typeof id === "string" && id) {
+          arquivos.push(caminhoRelativo);
+          if (arquivos.length > MAX_OBJETOS) throw new ListagemIncompleta("arquivos demais");
+        } else {
+          throw new ListagemIncompleta("item em formato desconhecido");
+        }
+      }
+      if (itens.length < POR_PAGINA) return;
+    }
+  };
+
+  await percorrer(pasta, "", 0);
+  return arquivos;
 }
 
 /**

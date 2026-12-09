@@ -10,6 +10,7 @@ import { fimDoMes, inicioDoMes, lerMes, mesDeData, rotuloMes } from "@/lib/perio
 import { formatarSemanal, lerHoras } from "@/lib/ponto";
 import { schemaAbrirPeriodo, schemaApuracao, schemaJornada, schemaPeriodoStatus } from "@/lib/validacao/ponto";
 import type { UsuarioAtual } from "@/lib/sessao";
+import { colaboradorSemMudanca, MSG_COLABORADOR_MUDOU } from "@/lib/colaborador-servidor";
 
 const EQUIPE = ["ADMIN", "ANALISTA"] as const;
 
@@ -26,6 +27,7 @@ export const alterarJornada = acao({ schema: schemaJornada, perfis: [...EQUIPE] 
   const jornadaSemanalMin = Math.round(Number(d.jornadaSemanalHoras.replace(",", ".")) * 60);
   if (c.jornada === d.jornada && c.jornadaSemanalMin === jornadaSemanalMin) return { ok: true as const, mensagem: "Nada mudou." };
   await db.$transaction(async (tx) => {
+    if (!(await colaboradorSemMudanca(tx, c.id, { empresaId: c.empresaId, situacao: c.situacao }, "alteracao"))) throw new ErroNegocio(MSG_COLABORADOR_MUDOU);
     await tx.colaborador.update({ where: { id: c.id }, data: { jornada: d.jornada, jornadaSemanalMin } });
     await tx.historicoColaborador.create({
       data: {
@@ -83,6 +85,8 @@ export const salvarApuracao = acao({ schema: schemaApuracao, perfis: [...EQUIPE]
   };
 
   await db.$transaction(async (tx) => {
+    // O colaborador precisa continuar na empresa do período (troca de empresa/exclusão em curso).
+    if (!(await colaboradorSemMudanca(tx, c.id, { empresaId: p.empresaId }, "compartilhado"))) throw new ErroNegocio(MSG_COLABORADOR_MUDOU);
     const antes = await tx.apuracaoPonto.findUnique({ where: { periodoId_colaboradorId: { periodoId: p.id, colaboradorId: c.id } } });
     await tx.apuracaoPonto.upsert({
       where: { periodoId_colaboradorId: { periodoId: p.id, colaboradorId: c.id } },

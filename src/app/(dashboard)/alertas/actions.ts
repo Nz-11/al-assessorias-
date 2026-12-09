@@ -21,10 +21,13 @@ export const atualizarStatusAlerta = acao(
     if (a.status === d.status) return { ok: true as const, mensagem: "Nada mudou." };
     if (d.status === "IGNORADO" && d.motivo.length < 3) return { ok: false as const, erro: "Informe o motivo para ignorar.", campos: { motivo: ["Informe o motivo."] } };
     await db.$transaction(async (tx) => {
-      await tx.alerta.update({
-        where: { id: a.id },
+      // Confere empresa e status na própria gravação: o alerta pode ter sido movido (troca de
+      // empresa do colaborador), removido (exclusão) ou alterado por outra pessoa.
+      const r = await tx.alerta.updateMany({
+        where: { id: a.id, empresaId: a.empresaId, status: a.status },
         data: d.status === "PENDENTE" ? { status: "PENDENTE", concluidoEm: null, concluidoPorId: null } : { status: d.status, concluidoEm: new Date(), concluidoPorId: usuario.id },
       });
+      if (r.count === 0) throw new ErroNegocio("O alerta foi alterado, movido ou removido. Atualize a página.");
       await registrarAuditoria(
         { usuarioId: usuario.id, empresaId: a.empresaId, entidade: "Alerta", entidadeId: a.id, acao: "STATUS", antes: { status: a.status }, depois: { status: d.status, motivo: d.motivo || undefined } },
         tx,

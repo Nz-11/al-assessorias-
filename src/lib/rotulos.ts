@@ -68,6 +68,7 @@ export const ROTULO_HISTORICO: Record<string, string> = {
   FERIAS: "Férias",
   RESCISAO: "Rescisão",
   JORNADA: "Jornada",
+  TRANSFERENCIA_EMPRESA: "Troca de empresa (correção)",
 };
 
 /** Paleta de cores das abas (contraste ok sobre fundo claro e escuro). */

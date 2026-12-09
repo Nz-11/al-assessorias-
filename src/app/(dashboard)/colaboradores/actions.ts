@@ -9,7 +9,7 @@ import { podeAcessarEmpresa } from "@/lib/escopo";
 import { deIso, formatarData, formatarMoeda, hoje, idade } from "@/lib/datas";
 import { ROTULO_PARENTESCO } from "@/lib/rotulos";
 import { salarioFamiliaDoAno } from "@/lib/dal/parametros";
-import { proximaMatricula, vinculoAtivoDoCpf } from "@/lib/colaborador-servidor";
+import { colaboradorSemMudanca, MSG_COLABORADOR_MUDOU, proximaMatricula, vinculoAtivoDoCpf } from "@/lib/colaborador-servidor";
 import { soDigitos } from "@/lib/validacao/documentos";
 import {
   lerMoeda,
@@ -18,6 +18,24 @@ import {
   schemaDependente,
 } from "@/lib/validacao/cadastros";
 import type { UsuarioAtual } from "@/lib/sessao";
+import bcrypt from "bcryptjs";
+import { sincronizarAlertasEmpresa } from "@/lib/alertas-geracao";
+import {
+  conferirArquivo,
+  copiarArquivo,
+  listarArquivos,
+  removerArquivoMovido,
+  removerArquivoRecemEnviado,
+  statusStorage,
+} from "@/lib/storage";
+import {
+  excluirColaborador as excluirColaboradorRegra,
+  PERFIS_GESTAO_COLABORADOR,
+  previaExclusao,
+  previaTransferencia,
+  transferirColaborador,
+  type DepsColaborador,
+} from "@/lib/colaborador-operacoes";
 
 const EQUIPE = ["ADMIN", "ANALISTA"] as const;
 
@@ -98,6 +116,10 @@ export const salvarColaborador = acao({ schema: schemaColaborador, perfis: [...E
 
   try {
     const id = await db.$transaction(async (tx) => {
+      // Edição: a empresa e a situação lidas acima não podem ter mudado (troca de empresa, férias...).
+      if (atual && !(await colaboradorSemMudanca(tx, atual.id, { empresaId: atual.empresaId, situacao: atual.situacao }, "alteracao"))) {
+        throw new ErroNegocio(MSG_COLABORADOR_MUDOU);
+      }
       const historico: { data: Date; tipo: string; descricao: string }[] = [];
       const dataHoje = hoje();
 
@@ -134,7 +156,7 @@ export const salvarColaborador = acao({ schema: schemaColaborador, perfis: [...E
       }
 
       const r = atual
-        ? await tx.colaborador.update({ where: { id: atual.id }, data: dados })
+        ? await tx.colaborador.update({ where: { id: atual.id }, data: { ...dados, empresaId: undefined } }) // a empresa nunca muda pela edição
         : await tx.colaborador.create({ data: dados });
 
       if (historico.length) {
@@ -191,6 +213,7 @@ export const salvarDependente = acao({ schema: schemaDependente, perfis: [...EQU
   const dados = { nome: d.nome, cpf, dataNascimento: nascimento, parentesco: d.parentesco, deduzIrrf: d.deduzIrrf, salarioFamilia: d.salarioFamilia };
 
   await db.$transaction(async (tx) => {
+    if (!(await colaboradorSemMudanca(tx, col.id, { empresaId: col.empresaId }, "compartilhado"))) throw new ErroNegocio(MSG_COLABORADOR_MUDOU);
     const antes = d.id ? await tx.dependente.findFirst({ where: { id: d.id, colaboradorId: col.id } }) : null;
     if (d.id && !antes) throw new ErroNegocio("Dependente não encontrado.");
     const r = antes
@@ -216,6 +239,7 @@ export const excluirDependente = acao(
   async (d, usuario) => {
     const col = await colaboradorDaEquipe(usuario, d.colaboradorId);
     await db.$transaction(async (tx) => {
+      if (!(await colaboradorSemMudanca(tx, col.id, { empresaId: col.empresaId }, "compartilhado"))) throw new ErroNegocio(MSG_COLABORADOR_MUDOU);
       const dep = await tx.dependente.findFirst({ where: { id: d.id, colaboradorId: col.id } });
       if (!dep) throw new ErroNegocio("Dependente não encontrado.");
       await tx.dependente.delete({ where: { id: dep.id } });
@@ -226,5 +250,65 @@ export const excluirDependente = acao(
     });
     revalidatePath(`/colaboradores/${col.id}`);
     return { ok: true as const, mensagem: "Dependente removido." };
+  },
+);
+
+// ───────────── Troca de empresa (correção de cadastro) e exclusão ─────────────
+// Exclusivas do ADMIN. As regras e verificações ficam em lib/colaborador-operacoes.
+
+const deps: DepsColaborador = {
+  db,
+  transacao: (fn) => db.$transaction((tx) => fn(tx)),
+  auditar: (r, tx) => registrarAuditoria(r, tx),
+  sincronizarAlertas: sincronizarAlertasEmpresa,
+  acesso: podeAcessarEmpresa,
+  conferirSenha: async (usuarioId, senha) => {
+    const u = await db.usuario.findUnique({ where: { id: usuarioId }, select: { senhaHash: true, ativo: true } });
+    return !!u?.ativo && (await bcrypt.compare(senha, u.senhaHash));
+  },
+  storage: {
+    status: statusStorage,
+    copiar: copiarArquivo,
+    conferir: conferirArquivo,
+    removerCopia: removerArquivoRecemEnviado,
+    removerOriginal: removerArquivoMovido,
+    listar: listarArquivos,
+  },
+};
+
+const id = z.string().min(1).max(64);
+
+export const verificarTrocaEmpresa = acao(
+  { schema: z.object({ colaboradorId: id, empresaDestinoId: id }), perfis: PERFIS_GESTAO_COLABORADOR },
+  (d, usuario) => previaTransferencia(deps, d, usuario),
+);
+
+export const trocarEmpresaColaborador = acao(
+  {
+    schema: z.object({
+      colaboradorId: id,
+      empresaDestinoId: id,
+      motivo: z.string().trim().min(10, "Descreva o motivo da correção (mínimo de 10 caracteres).").max(500),
+    }),
+    perfis: PERFIS_GESTAO_COLABORADOR,
+  },
+  async (d, usuario) => {
+    const r = await transferirColaborador(deps, d, usuario);
+    if (r.ok) revalidatePath("/", "layout");
+    return r;
+  },
+);
+
+export const verificarExclusaoColaborador = acao(
+  { schema: z.object({ colaboradorId: id }), perfis: PERFIS_GESTAO_COLABORADOR },
+  (d, usuario) => previaExclusao(deps, d.colaboradorId, usuario),
+);
+
+export const excluirColaborador = acao(
+  { schema: z.object({ colaboradorId: id, senha: z.string().min(1, "Digite sua senha.").max(200) }), perfis: PERFIS_GESTAO_COLABORADOR },
+  async (d, usuario) => {
+    const r = await excluirColaboradorRegra(deps, d, usuario);
+    if (r.ok) revalidatePath("/", "layout");
+    return r;
   },
 );

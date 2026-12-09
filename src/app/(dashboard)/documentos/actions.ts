@@ -21,7 +21,9 @@ export const atualizarDocumento = acao({ schema, perfis: ["ADMIN", "ANALISTA"] }
   if (!doc || !(await podeAcessarEmpresa(usuario, doc.empresaId))) throw new ErroNegocio("Documento não encontrado.");
   const dados = { validade: d.validade ? deIso(d.validade) : null, assinaturaPendente: d.assinaturaPendente };
   await db.$transaction(async (tx) => {
-    await tx.documento.update({ where: { id: doc.id }, data: dados });
+    // Confere a empresa na própria gravação: o documento pode ter sido movido por uma troca de empresa.
+    const r = await tx.documento.updateMany({ where: { id: doc.id, empresaId: doc.empresaId }, data: dados });
+    if (r.count === 0) throw new ErroNegocio("O documento foi movido ou removido. Atualize a página.");
     await registrarAuditoria({ usuarioId: usuario.id, empresaId: doc.empresaId, entidade: "Documento", entidadeId: doc.id, acao: "ATUALIZAR", antes: { validade: doc.validade, assinaturaPendente: doc.assinaturaPendente }, depois: dados }, tx);
   });
   await sincronizarAlertasEmpresa(doc.empresaId);

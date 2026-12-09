@@ -20,6 +20,7 @@ import {
 import { schemaCancelarRescisao, schemaIdRescisao, schemaPagamentoRescisao, schemaRescisao, schemaValorRescisao } from "@/lib/validacao/rescisoes";
 import type { UsuarioAtual } from "@/lib/sessao";
 import { sincronizarAlertasEmpresa } from "@/lib/alertas-geracao";
+import { colaboradorSemMudanca, MSG_COLABORADOR_MUDOU } from "@/lib/colaborador-servidor";
 
 const EQUIPE = ["ADMIN", "ANALISTA"] as const;
 const erroCampo = (campo: string, msg: string, erro = msg) => ({ ok: false as const, erro, campos: { [campo]: [msg] } });
@@ -61,6 +62,7 @@ export const abrirRescisao = acao({ schema: schemaRescisao, perfis: [...EQUIPE] 
   };
 
   const id = await db.$transaction(async (tx) => {
+    if (!(await colaboradorSemMudanca(tx, c.id, { empresaId: c.empresaId, situacao: c.situacao }, "compartilhado"))) throw new ErroNegocio(MSG_COLABORADOR_MUDOU);
     const r = await tx.rescisao.create({ data: dados });
     await registrarAuditoria({ usuarioId: usuario.id, empresaId: c.empresaId, entidade: "Rescisao", entidadeId: r.id, acao: "CRIAR", depois: dados }, tx);
     await tx.historicoColaborador.create({
@@ -126,6 +128,9 @@ export const concluirRescisao = acao({ schema: schemaIdRescisao, perfis: [...EQU
   const dataHoje = hoje();
   if (r.ultimoDia > dataHoje) throw new ErroNegocio(`O contrato vai até ${formatarData(r.ultimoDia)}. Conclua a partir dessa data.`);
   await db.$transaction(async (tx) => {
+    if (!(await colaboradorSemMudanca(tx, r.colaboradorId, { empresaId: r.empresaId, situacao: r.colaborador.situacao }, "alteracao"))) {
+      throw new ErroNegocio(MSG_COLABORADOR_MUDOU);
+    }
     const u = await tx.rescisao.updateMany({ where: { id: r.id, etapa: r.etapa }, data: { etapa: "HOMOLOGADA" } });
     if (u.count === 0) throw new ErroNegocio("A rescisão foi alterada por outra pessoa. Recarregue a página.");
     await tx.colaborador.update({ where: { id: r.colaboradorId }, data: { situacao: "DESLIGADO", dataDesligamento: r.ultimoDia } });

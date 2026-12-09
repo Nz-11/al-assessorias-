@@ -7,17 +7,9 @@ import { vencimentosNoMes } from "@/lib/calendario";
 import { mesDeData, somarMeses } from "@/lib/periodo";
 import { saldosPorPeriodo } from "@/lib/ferias";
 import { ROTULO_TIPO_DOCUMENTO } from "@/lib/documentos";
+import { gravarSincronizacao, type AlertaDesejado } from "@/lib/alertas-sincronizacao";
 
-type Desejado = {
-  chave: string;
-  tipo: TipoAlerta;
-  titulo: string;
-  descricao?: string;
-  vencimento: Date;
-  colaboradorId?: string;
-  referenciaTipo?: string;
-  referenciaId?: string;
-};
+type Desejado = AlertaDesejado;
 
 // Etapas de rescisão em aberto (lista explícita: segura antes da migration de status).
 const RESCISAO_ABERTA = ["AVISO_EM_CURSO", "EM_CALCULO", "CALCULO_CONFERIDO", "AGUARDANDO_PAGAMENTO"] as const;
@@ -244,35 +236,9 @@ export async function sincronizarAlertas(empresaId: string): Promise<{ criados: 
     where: { empresaId, OR: [{ status: "PENDENTE" }, { chave: { in: desejados.map((d) => d.chave) } }] },
     select: { id: true, chave: true, status: true, titulo: true, descricao: true, vencimento: true, tipo: true },
   });
-  const porChave = new Map(existentes.map((e) => [e.chave, e]));
-  const chavesDesejadas = new Set(desejados.map((d) => d.chave));
-
-  const novos = desejados.filter((d) => !porChave.has(d.chave));
-  if (novos.length) {
-    await db.alerta.createMany({
-      data: novos.map((d) => ({ ...d, empresaId, descricao: d.descricao ?? null })),
-      skipDuplicates: true,
-    });
-  }
-
-  let atualizados = 0;
-  for (const d of desejados) {
-    const e = porChave.get(d.chave);
-    if (!e || e.status !== "PENDENTE") continue;
-    if (e.titulo !== d.titulo || (e.descricao ?? undefined) !== d.descricao || e.vencimento.getTime() !== d.vencimento.getTime()) {
-      await db.alerta.update({ where: { id: e.id }, data: { titulo: d.titulo, descricao: d.descricao ?? null, vencimento: d.vencimento } });
-      atualizados++;
-    }
-  }
-
-  const resolver = existentes.filter((e) => e.status === "PENDENTE" && e.tipo !== "OBRIGACAO" && !chavesDesejadas.has(e.chave));
-  if (resolver.length) {
-    await db.alerta.updateMany({
-      where: { id: { in: resolver.map((e) => e.id) }, status: "PENDENTE" },
-      data: { status: "CONCLUIDO", concluidoEm: new Date(), concluidoPorId: null },
-    });
-  }
-  return { criados: novos.length, atualizados, resolvidos: resolver.length };
+  // A gravação confere o estado atual dentro da transação (ver gravarSincronizacao).
+  const r = await db.$transaction((tx) => gravarSincronizacao(tx, empresaId, desejados, existentes), { timeout: 30_000 });
+  return { criados: r.criados, atualizados: r.atualizados, resolvidos: r.resolvidos };
 }
 
 /** Versão para chamar depois de uma alteração: falha na geração não desfaz a operação principal. */

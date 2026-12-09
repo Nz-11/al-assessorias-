@@ -15,6 +15,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ExcluirDependente, FormDependente } from "./form-dependente";
+import { ExcluirColaborador, TrocarEmpresa } from "./acoes-admin";
+import { empresasPermitidas } from "@/lib/escopo";
 
 export const metadata: Metadata = { title: "Colaborador" };
 
@@ -40,6 +42,9 @@ export default async function Pagina({ params, searchParams }: PageProps<"/colab
   const [vinculos, sf] = await Promise.all([outrosVinculos(usuario, c.cpf, c.id), salarioFamiliaDoAno(dataHoje.getUTCFullYear())]);
   const desligado = c.situacao === "DESLIGADO";
   const editavel = equipe && !desligado;
+  const admin = usuario.perfil === "ADMIN";
+  // Destinos da troca de empresa: empresas ativas do acesso, exceto a atual.
+  const destinos = admin && !desligado ? (await empresasPermitidas(usuario)).filter((e) => e.id !== c.empresaId) : [];
 
   const exp = fimExperiencia(c.dataAdmissao, c.diasExperiencia1, c.diasExperiencia2);
   const afastamento = c.afastamentos[0];
@@ -92,6 +97,8 @@ export default async function Pagina({ params, searchParams }: PageProps<"/colab
                 </Link>
               </Button>
             )}
+            {admin && !desligado && <TrocarEmpresa colaboradorId={c.id} nome={c.nome} empresas={destinos} />}
+            {admin && <ExcluirColaborador colaboradorId={c.id} nome={c.nome} empresaId={c.empresaId} />}
             {equipe && desligado && !temVinculoAtivo && c.empresa.ativa && (
               <Button asChild>
                 <Link href={comEmpresa("/colaboradores/novo", empresaParam, { readmitir: c.id })}>

@@ -33,3 +33,45 @@ export async function situacaoAntesDaUltimaMudanca(tx: TxAudit, colaboradorId: s
   const antes = log?.antes as { situacao?: string } | null;
   return antes?.situacao ?? null;
 }
+
+// ───────────── Trava da linha do colaborador ─────────────
+// Toda gravação ligada a um colaborador que lê empresaId/situação fora da transação deve, DENTRO
+// da transação, travar a linha e conferir que nada mudou. A troca de empresa e a exclusão usam
+// "exclusivo" (FOR UPDATE), que conflita com os outros dois modos: quem chegar depois espera o
+// commit do outro e então vê o estado novo.
+//   compartilhado (FOR SHARE)         → quem só cria/altera registros ligados (férias, ponto...)
+//   alteracao     (FOR NO KEY UPDATE) → quem também altera a própria linha (situação, jornada...)
+//   exclusivo     (FOR UPDATE)        → troca de empresa e exclusão
+
+export type ModoTrava = "compartilhado" | "alteracao" | "exclusivo";
+export type LinhaTravada = { empresaId: string; situacao: string };
+
+type TxRaw = Pick<typeof db, "$queryRaw">;
+
+/** Trava a linha até o fim da transação. null = o colaborador não existe mais. */
+export async function travarColaborador(tx: TxRaw, id: string, modo: ModoTrava): Promise<LinhaTravada | null> {
+  const linhas =
+    modo === "exclusivo"
+      ? await tx.$queryRaw<LinhaTravada[]>`SELECT "empresaId", "situacao"::text AS "situacao" FROM "Colaborador" WHERE "id" = ${id} FOR UPDATE`
+      : modo === "alteracao"
+        ? await tx.$queryRaw<LinhaTravada[]>`SELECT "empresaId", "situacao"::text AS "situacao" FROM "Colaborador" WHERE "id" = ${id} FOR NO KEY UPDATE`
+        : await tx.$queryRaw<LinhaTravada[]>`SELECT "empresaId", "situacao"::text AS "situacao" FROM "Colaborador" WHERE "id" = ${id} FOR SHARE`;
+  return linhas[0] ?? null;
+}
+
+export const MSG_COLABORADOR_MUDOU = "O cadastro do colaborador mudou durante a operação (troca de empresa, exclusão ou alteração de situação). Atualize a página e tente novamente.";
+
+/**
+ * Trava e confere empresa (e, se informada, situação) lidas antes da transação.
+ * Devolve false quando mudaram: o chamador deve abortar a transação.
+ */
+export async function colaboradorSemMudanca(
+  tx: TxRaw,
+  id: string,
+  esperado: { empresaId: string; situacao?: string },
+  modo: Exclude<ModoTrava, "exclusivo">,
+): Promise<boolean> {
+  const linha = await travarColaborador(tx, id, modo);
+  if (!linha || linha.empresaId !== esperado.empresaId) return false;
+  return esperado.situacao === undefined || linha.situacao === esperado.situacao;
+}
