@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { obterUsuarioAtual } from "@/lib/sessao";
 import { podeAcessarEmpresa, podeVerSolicitacao } from "@/lib/escopo";
+import { podeAssinarDocumento } from "@/lib/assinaturas-servidor";
 import { registrarAcessoArquivo } from "@/lib/auditoria";
 import { MIME_PERMITIDOS } from "@/lib/documentos";
 import { chavePertenceAEmpresa, respostaDownload, statusStorage } from "@/lib/storage";
@@ -25,7 +26,15 @@ export async function GET(_req: NextRequest, ctx: RouteContext<"/api/documentos/
     usuario.perfil === "COLABORADOR" && doc.solicitacaoId
       ? await db.solicitacao.findUnique({ where: { id: doc.solicitacaoId }, select: { empresaId: true, solicitanteId: true } }).then((s) => (s && s.empresaId === doc.empresaId ? podeVerSolicitacao(usuario, s) : false))
       : false;
-  if (!anexoDoColaborador && !(await podeAcessarEmpresa(usuario, doc.empresaId))) {
+  // Colaborador: também documentos que lhe foram enviados para assinatura (e que continuam dele).
+  const paraAssinar =
+    usuario.perfil === "COLABORADOR" && !anexoDoColaborador
+      ? await db.assinaturaDocumento
+          .count({ where: { documentoId: doc.id, signatarioId: usuario.id } })
+          .then(async (n) => n > 0 && (await podeAssinarDocumento(usuario, doc)))
+          .catch(() => false)
+      : false;
+  if (!anexoDoColaborador && !paraAssinar && !(await podeAcessarEmpresa(usuario, doc.empresaId))) {
     await registrarAcessoArquivo({ usuarioId: usuario.id, empresaId: doc.empresaId, entidade: "Documento", entidadeId: doc.id, operacao: "ACESSO_NEGADO", depois: { motivo: "download de empresa fora do acesso" } }).catch((e) => console.error("[documentos] auditoria", e));
     return naoEncontrado();
   }

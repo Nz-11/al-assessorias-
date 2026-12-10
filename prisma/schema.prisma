@@ -196,6 +196,13 @@ enum TipoNotaFiscal {
   SAIDA // emitida (cliente)
 }
 
+enum StatusAssinatura {
+  PENDENTE
+  ASSINADO
+  RECUSADO
+  CANCELADO
+}
+
 enum CondicaoPagamento {
   A_VISTA
   PARCELADO
@@ -256,6 +263,8 @@ model Usuario {
   notasCriadas            NotaFiscal[]
   arquivosNota            NotaFiscalArquivo[]
   notasFornecedorCriadas  NotaFornecedor[]
+  assinaturas             AssinaturaDocumento[] @relation("Signatario")
+  assinaturasSolicitadas  AssinaturaDocumento[] @relation("SolicitanteAssinatura")
 }
 
 /// Login do perfil COLABORADOR: liga o usuário ao próprio cadastro (um para um).
@@ -581,6 +590,7 @@ model Documento {
   tamanhoBytes       Int
   validade           DateTime?     @db.Date
   assinaturaPendente Boolean       @default(false)
+  assinaturas        AssinaturaDocumento[] // migration 20261212000000
   enviadoPorId       String
   enviadoPor         Usuario       @relation(fields: [enviadoPorId], references: [id])
   criadoEm           DateTime      @default(now())
@@ -943,4 +953,32 @@ model ParcelaNotaFornecedor {
   lancamento   LancamentoFinanceiro @relation(fields: [lancamentoId], references: [id], onDelete: Cascade)
 
   @@unique([notaId, numero])
+}
+
+// ───────────────────────── Assinatura de documentos (aceite no app) ─────────────────────────
+// Migration 20261212000000_assinatura_documentos. A equipe pede; o signatário (cliente ou colaborador
+// com login) assina com "Li e concordo" + senha. Assinatura eletrônica simples: registra quem, quando,
+// IP, navegador e o SHA-256 do arquivo (conferido no pedido e na assinatura).
+
+model AssinaturaDocumento {
+  id              String           @id @default(cuid())
+  documentoId     String
+  documento       Documento        @relation(fields: [documentoId], references: [id])
+  signatarioId    String
+  signatario      Usuario          @relation("Signatario", fields: [signatarioId], references: [id])
+  status          StatusAssinatura @default(PENDENTE)
+  mensagem        String?
+  prazo           DateTime?        @db.Date
+  hashSolicitado  String // SHA-256 do arquivo no momento do pedido
+  solicitadoPorId String?
+  solicitadoPor   Usuario?         @relation("SolicitanteAssinatura", fields: [solicitadoPorId], references: [id], onDelete: SetNull)
+  solicitadoEm    DateTime         @default(now())
+  respondidoEm    DateTime?
+  hashAssinado    String? // SHA-256 conferido no momento da assinatura
+  ip              String?
+  navegador       String?
+  motivoRecusa    String?
+
+  @@index([signatarioId, status])
+  @@index([documentoId])
 }

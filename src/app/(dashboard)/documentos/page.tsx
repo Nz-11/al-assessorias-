@@ -33,6 +33,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { EditarDocumento, EnviarDocumento } from "./componentes";
+import { PedirAssinatura } from "../assinaturas/componentes";
 
 export const metadata: Metadata = { title: "Documentos" };
 
@@ -229,6 +230,7 @@ export default async function Pagina({ searchParams }: PageProps<"/documentos">)
                               </a>
                             </Button>
                           )}
+                          {equipe && storage.ativo && <PedirAssinatura documentoId={d.id} documento={d.nome} hojeIso={paraIso(dataHoje)} />}
                           {equipe && <EditarDocumento id={d.id} nome={d.nome} validade={paraIso(d.validade)} assinaturaPendente={d.assinaturaPendente} />}
                         </div>
                       </TableCell>

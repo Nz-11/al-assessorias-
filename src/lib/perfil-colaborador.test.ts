@@ -5,8 +5,8 @@ import { menuDoPerfil, paginaInicial, perfisDaRota } from "@/lib/perfis";
 import { schemaUsuario } from "@/lib/validacao/usuario";
 
 describe("perfil COLABORADOR: rotas e menu", () => {
-  test("vê só Meus dados e Solicitações", () => {
-    assert.deepEqual(menuDoPerfil("COLABORADOR").map((i) => i.href), ["/meus-dados", "/solicitacoes"]);
+  test("vê só Meus dados, Solicitações e Assinaturas", () => {
+    assert.deepEqual(menuDoPerfil("COLABORADOR").map((i) => i.href), ["/meus-dados", "/solicitacoes", "/assinaturas"]);
   });
 
   test("nenhuma página da empresa aceita o perfil", () => {
