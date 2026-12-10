@@ -25,12 +25,24 @@ import { PERFIS, schemaUsuario, type DadosUsuario } from "@/lib/validacao/usuari
 import { salvarUsuario } from "./actions";
 
 type Empresa = { id: string; nomeFantasia: string };
+type OpcaoColaborador = { id: string; nome: string; email: string; empresa: string };
 
 function Erro({ msg }: { msg?: string }) {
   return msg ? <p className="text-xs text-destructive">{msg}</p> : null;
 }
 
-export function FormUsuario({ usuario, empresas }: { usuario?: Omit<DadosUsuario, "senha">; empresas: Empresa[] }) {
+export function FormUsuario({
+  usuario,
+  empresas,
+  colaboradores,
+  ocupados,
+}: {
+  usuario?: Omit<DadosUsuario, "senha">;
+  empresas: Empresa[];
+  colaboradores: OpcaoColaborador[];
+  /** Colaboradores que já têm login (fora deste usuário). */
+  ocupados: { usuarioId: string; colaboradorId: string }[];
+}) {
   const [aberto, setAberto] = useState(false);
   const [pendente, iniciar] = useTransition();
   const edicao = !!usuario;
@@ -39,10 +51,11 @@ export function FormUsuario({ usuario, empresas }: { usuario?: Omit<DadosUsuario
     resolver: zodResolver(schemaUsuario),
     defaultValues: usuario
       ? { ...usuario, senha: "" }
-      : { nome: "", email: "", perfil: "ANALISTA", empresaIds: [], ativo: true, senha: "" },
+      : { nome: "", email: "", perfil: "ANALISTA", empresaIds: [], colaboradorId: "", ativo: true, senha: "" },
   });
-  const { register, control, handleSubmit, formState, setError, reset } = form;
+  const { register, control, handleSubmit, formState, setError, reset, getValues, setValue } = form;
   const perfil = useWatch({ control, name: "perfil" });
+  const livres = colaboradores.filter((c) => !ocupados.some((o) => o.colaboradorId === c.id && o.usuarioId !== usuario?.id));
 
   const enviar = handleSubmit((dados) =>
     iniciar(async () => {
@@ -76,7 +89,7 @@ export function FormUsuario({ usuario, empresas }: { usuario?: Omit<DadosUsuario
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{edicao ? "Editar usuário" : "Novo usuário"}</DialogTitle>
-          <DialogDescription>Analistas e clientes só enxergam as empresas vinculadas.</DialogDescription>
+          <DialogDescription>Analistas e clientes só enxergam as empresas vinculadas. Colaboradores veem apenas os próprios dados.</DialogDescription>
         </DialogHeader>
 
         <form id="form-usuario" onSubmit={enviar} noValidate className="grid gap-4">
@@ -126,7 +139,44 @@ export function FormUsuario({ usuario, empresas }: { usuario?: Omit<DadosUsuario
             </div>
           </div>
 
-          {perfil !== "ADMIN" && (
+          {perfil === "COLABORADOR" && (
+            <div className="grid gap-1.5">
+              <Label>Colaborador</Label>
+              <Controller
+                control={control}
+                name="colaboradorId"
+                render={({ field }) => (
+                  <Select
+                    value={field.value}
+                    onValueChange={(v) => {
+                      field.onChange(v);
+                      // Sugere nome e e-mail do cadastro quando ainda estão vazios.
+                      const c = colaboradores.find((x) => x.id === v);
+                      if (c && !getValues("nome").trim()) setValue("nome", c.nome);
+                      if (c?.email && !getValues("email").trim()) setValue("email", c.email);
+                    }}
+                  >
+                    <SelectTrigger className="w-full" aria-invalid={!!formState.errors.colaboradorId}>
+                      <SelectValue placeholder="Selecione o colaborador" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {livres.length === 0 && <p className="px-2 py-1.5 text-sm text-muted-foreground">Nenhum colaborador disponível.</p>}
+                      {livres.map((c) => (
+                        <SelectItem key={c.id} value={c.id}>
+                          {c.nome}
+                          <span className="text-muted-foreground"> · {c.empresa}</span>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              />
+              <Erro msg={formState.errors.colaboradorId?.message} />
+              <p className="text-xs text-muted-foreground">Ele verá só o próprio cadastro, férias, afastamentos e as solicitações que abrir. Desligados não entram.</p>
+            </div>
+          )}
+
+          {(perfil === "ANALISTA" || perfil === "CLIENTE") && (
             <div className="grid gap-2">
               <Label>Empresas vinculadas</Label>
               <Controller

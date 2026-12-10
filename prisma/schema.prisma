@@ -16,6 +16,7 @@ enum Perfil {
   ADMIN
   ANALISTA
   CLIENTE
+  COLABORADOR // migration 20261210000000: funcionário com acesso só aos próprios dados
 }
 
 enum RegimeTributario {
@@ -228,6 +229,7 @@ model Usuario {
   atualizadoEm DateTime @updatedAt
 
   empresas                UsuarioEmpresa[] // ANALISTA e CLIENTE
+  vinculoColaborador      UsuarioColaborador? // COLABORADOR
   empresasResponsavel     Empresa[]               @relation("AnalistaResponsavel")
   solicitacoesAbertas     Solicitacao[]           @relation("Solicitante")
   solicitacoesResponsavel Solicitacao[]           @relation("ResponsavelSolicitacao")
@@ -242,6 +244,16 @@ model Usuario {
   conciliacoesDesfeitas   Conciliacao[]           @relation("ConciliacaoDesfeita")
   notasCriadas            NotaFiscal[]
   arquivosNota            NotaFiscalArquivo[]
+}
+
+/// Login do perfil COLABORADOR: liga o usuário ao próprio cadastro (um para um).
+/// Tabela separada (e não coluna em Usuario) para que o app siga funcionando antes da migration.
+model UsuarioColaborador {
+  usuarioId     String      @id
+  colaboradorId String      @unique
+  criadoEm      DateTime    @default(now())
+  usuario       Usuario     @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  colaborador   Colaborador @relation(fields: [colaboradorId], references: [id], onDelete: Cascade)
 }
 
 model UsuarioEmpresa {
@@ -354,6 +366,7 @@ model Colaborador {
   documentos          Documento[]
   alertas             Alerta[]
   admissao            Admissao?
+  usuario             UsuarioColaborador?
 
   @@index([empresaId, situacao])
   @@index([cpf])

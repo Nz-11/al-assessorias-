@@ -1,7 +1,7 @@
 import NextAuth from "next-auth";
 import { NextResponse } from "next/server";
 import { authConfig } from "@/auth.config";
-import { perfisDaRota } from "@/lib/perfis";
+import { paginaInicial, perfisDaRota } from "@/lib/perfis";
 import { COOKIE_EMPRESA, PARAM_EMPRESA } from "@/lib/empresa-param";
 
 const { auth } = NextAuth(authConfig);
@@ -21,7 +21,7 @@ export default auth((req) => {
     return NextResponse.redirect(url);
   }
   if (logado && (publica || nextUrl.pathname === "/")) {
-    return NextResponse.redirect(new URL("/visao-geral", nextUrl));
+    return NextResponse.redirect(new URL(paginaInicial(req.auth?.user.perfil), nextUrl));
   }
 
   if (logado) {

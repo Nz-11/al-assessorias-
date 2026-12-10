@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { obterUsuarioAtual } from "@/lib/sessao";
-import { podeAcessarEmpresa } from "@/lib/escopo";
+import { podeAcessarEmpresa, podeVerSolicitacao } from "@/lib/escopo";
 import { registrarAcessoArquivo } from "@/lib/auditoria";
 import { MIME_PERMITIDOS } from "@/lib/documentos";
 import { chavePertenceAEmpresa, respostaDownload, statusStorage } from "@/lib/storage";
@@ -17,10 +17,15 @@ export async function GET(_req: NextRequest, ctx: RouteContext<"/api/documentos/
   const usuario = await obterUsuarioAtual();
   if (!usuario) return new Response("Sessão expirada.", { status: 401 });
   const { id } = await ctx.params;
-  const doc = await db.documento.findUnique({ where: { id }, select: { id: true, empresaId: true, colaboradorId: true, storageKey: true, nome: true, mimeType: true } });
+  const doc = await db.documento.findUnique({ where: { id }, select: { id: true, empresaId: true, colaboradorId: true, solicitacaoId: true, storageKey: true, nome: true, mimeType: true } });
   if (!doc) return naoEncontrado();
 
-  if (!(await podeAcessarEmpresa(usuario, doc.empresaId))) {
+  // Colaborador: só anexos das solicitações que ele mesmo abriu.
+  const anexoDoColaborador =
+    usuario.perfil === "COLABORADOR" && doc.solicitacaoId
+      ? await db.solicitacao.findUnique({ where: { id: doc.solicitacaoId }, select: { empresaId: true, solicitanteId: true } }).then((s) => (s && s.empresaId === doc.empresaId ? podeVerSolicitacao(usuario, s) : false))
+      : false;
+  if (!anexoDoColaborador && !(await podeAcessarEmpresa(usuario, doc.empresaId))) {
     await registrarAcessoArquivo({ usuarioId: usuario.id, empresaId: doc.empresaId, entidade: "Documento", entidadeId: doc.id, operacao: "ACESSO_NEGADO", depois: { motivo: "download de empresa fora do acesso" } }).catch((e) => console.error("[documentos] auditoria", e));
     return naoEncontrado();
   }

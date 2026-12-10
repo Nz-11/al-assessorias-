@@ -13,7 +13,7 @@ export default function AcessoNegado() {
         Seu perfil não tem permissão para acessar esta área. Se precisar, fale com o administrador da AL Assessorias.
       </p>
       <Button asChild variant="outline">
-        <Link href="/visao-geral">Voltar para a visão geral</Link>
+        <Link href="/">Voltar ao início</Link>
       </Button>
     </div>
   );

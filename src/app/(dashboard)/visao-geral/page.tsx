@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Building2, CalendarClock, Plus, Users } from "lucide-react";
-import { exigirUsuario } from "@/lib/sessao";
+import { exigirPerfil } from "@/lib/sessao";
 import { resolverEscopo, whereEmpresa } from "@/lib/escopo";
 import { ROTULO_PERFIL } from "@/lib/perfis";
 import { db } from "@/lib/db";
@@ -29,7 +29,7 @@ function CardIndicador({ titulo, valor, icone: Icone }: { titulo: string; valor:
 }
 
 export default async function VisaoGeral({ searchParams }: PageProps<"/visao-geral">) {
-  const usuario = await exigirUsuario();
+  const usuario = await exigirPerfil("ADMIN", "ANALISTA", "CLIENTE");
   const { empresa } = await searchParams;
   const escopo = await resolverEscopo(usuario, empresa);
 

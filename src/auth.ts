@@ -5,6 +5,7 @@ import { authConfig } from "@/auth.config";
 import { db } from "@/lib/db";
 import { schemaLogin } from "@/lib/validacao/auth";
 import { registrarAuditoria } from "@/lib/auditoria";
+import { colaboradorDoUsuario } from "@/lib/colaborador-acesso";
 
 // Hash fixo para igualar o tempo de resposta quando o e-mail não existe.
 const HASH_FALSO = bcrypt.hashSync("senha-inexistente", 12);
@@ -22,6 +23,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         const usuario = await db.usuario.findUnique({ where: { email } });
         const ok = await bcrypt.compare(dados.data.senha, usuario?.senhaHash ?? HASH_FALSO);
         if (!usuario || !ok || !usuario.ativo) return null;
+        // Colaborador só entra com o cadastro vinculado e não desligado.
+        if (usuario.perfil === "COLABORADOR" && !(await colaboradorDoUsuario(usuario.id))) return null;
 
         await registrarAuditoria({
           usuarioId: usuario.id,

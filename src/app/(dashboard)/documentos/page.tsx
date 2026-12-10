@@ -3,7 +3,7 @@ import Link from "next/link";
 import { CloudOff, Download, FileClock, FileText, FileWarning, FileX2, UserRoundX } from "lucide-react";
 import type { Prisma } from "@/generated/prisma/client";
 import type { TipoDocumento } from "@/generated/prisma/enums";
-import { eEquipe, exigirUsuario } from "@/lib/sessao";
+import { eEquipe, exigirPerfil } from "@/lib/sessao";
 import { nomeDoEscopo, resolverEscopo, whereEmpresa } from "@/lib/escopo";
 import { db } from "@/lib/db";
 import { formatarData, formatarDataHora, hoje, paraIso, somarDias } from "@/lib/datas";
@@ -40,7 +40,7 @@ const ABAS = ["arquivo", "pendencias"] as const;
 const VALIDADES = ["VENCIDO", "VENCENDO", "VALIDO", "SEM_VALIDADE", "ASSINATURA"] as const;
 
 export default async function Pagina({ searchParams }: PageProps<"/documentos">) {
-  const usuario = await exigirUsuario();
+  const usuario = await exigirPerfil("ADMIN", "ANALISTA", "CLIENTE");
   const sp = await searchParams;
   const escopo = await resolverEscopo(usuario, sp.empresa);
   const equipe = eEquipe(usuario);

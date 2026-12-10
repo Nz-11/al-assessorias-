@@ -5,6 +5,7 @@ export const ROTULO_PERFIL: Record<Perfil, string> = {
   ADMIN: "Administrador",
   ANALISTA: "Analista de DP",
   CLIENTE: "Cliente",
+  COLABORADOR: "Colaborador",
 };
 
 export type ItemMenu = {
@@ -28,12 +29,18 @@ export const MENU: ItemMenu[] = [
   { href: "/documentos", rotulo: "Documentos", icone: "FileText", perfis: TODOS },
   { href: "/rescisoes", rotulo: "Rescisões", icone: "UserMinus", perfis: EQUIPE },
   { href: "/alertas", rotulo: "Alertas e prazos", icone: "BellRing", perfis: EQUIPE },
-  { href: "/solicitacoes", rotulo: "Solicitações", icone: "MessageSquare", perfis: TODOS },
+  { href: "/meus-dados", rotulo: "Meus dados", icone: "IdCard", perfis: ["COLABORADOR"] },
+  { href: "/solicitacoes", rotulo: "Solicitações", icone: "MessageSquare", perfis: [...TODOS, "COLABORADOR"] },
   { href: "/relatorios", rotulo: "Relatórios", icone: "BarChart3", perfis: TODOS },
   { href: "/financeiro", rotulo: "Financeiro", icone: "Wallet", perfis: EQUIPE },
   { href: "/usuarios", rotulo: "Usuários", icone: "ShieldCheck", perfis: ["ADMIN"] },
   { href: "/parametros", rotulo: "Parâmetros legais", icone: "SlidersHorizontal", perfis: ["ADMIN"] },
 ];
+
+/** Primeira página depois do login. */
+export function paginaInicial(perfil: Perfil | undefined): string {
+  return perfil === "COLABORADOR" ? "/meus-dados" : "/visao-geral";
+}
 
 export function menuDoPerfil(perfil: Perfil): ItemMenu[] {
   return MENU.filter((i) => i.perfis.includes(perfil));

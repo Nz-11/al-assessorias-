@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { CalendarCheck2, CalendarClock, HeartPulse, Palmtree, TriangleAlert } from "lucide-react";
 import type { Prisma } from "@/generated/prisma/client";
-import { eEquipe, exigirUsuario } from "@/lib/sessao";
+import { eEquipe, exigirPerfil } from "@/lib/sessao";
 import { nomeDoEscopo, resolverEscopo, whereEmpresa } from "@/lib/escopo";
 import { db } from "@/lib/db";
 import { diasEntre, formatarData, hoje, paraIso, somarDias } from "@/lib/datas";
@@ -38,7 +38,7 @@ const STATUS_FILTRO = ["", "CONCLUIDA", "CANCELADA", "todas"] as const;
 const AFAST_FILTRO = ["", "encerrados", "todos"] as const;
 
 export default async function Pagina({ searchParams }: PageProps<"/ferias">) {
-  const usuario = await exigirUsuario();
+  const usuario = await exigirPerfil("ADMIN", "ANALISTA", "CLIENTE");
   const sp = await searchParams;
   const escopo = await resolverEscopo(usuario, sp.empresa);
   const equipe = eEquipe(usuario);

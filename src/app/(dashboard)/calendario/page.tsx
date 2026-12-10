@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Info } from "lucide-react";
-import { eEquipe, exigirUsuario } from "@/lib/sessao";
+import { eEquipe, exigirPerfil } from "@/lib/sessao";
 import { nomeDoEscopo, resolverEscopo } from "@/lib/escopo";
 import { hoje, paraIso } from "@/lib/datas";
 import { TODAS } from "@/lib/empresa-param";
@@ -13,7 +13,7 @@ import { CalendarioMensal } from "./calendario-mensal";
 export const metadata: Metadata = { title: "Calendário" };
 
 export default async function Pagina({ searchParams }: PageProps<"/calendario">) {
-  const usuario = await exigirUsuario();
+  const usuario = await exigirPerfil("ADMIN", "ANALISTA", "CLIENTE");
   const sp = await searchParams;
   const escopo = await resolverEscopo(usuario, sp.empresa);
   const dataHoje = hoje();

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, Download, Lock } from "lucide-react";
 import { eEquipe, exigirUsuario } from "@/lib/sessao";
-import { podeAcessarEmpresa } from "@/lib/escopo";
+import { podeVerSolicitacao } from "@/lib/escopo";
 import { db } from "@/lib/db";
 import { formatarDataHora } from "@/lib/datas";
 import { comEmpresa } from "@/lib/empresa-param";
@@ -41,7 +41,9 @@ export default async function Pagina({ params, searchParams }: PageProps<"/solic
       anexos: { select: { id: true, nome: true, tipo: true, tamanhoBytes: true, criadoEm: true }, orderBy: { criadoEm: "asc" } },
     },
   });
-  if (!s || !(await podeAcessarEmpresa(usuario, s.empresaId))) notFound();
+  if (!s || !(await podeVerSolicitacao(usuario, s))) notFound();
+  // O envio de anexos confere a empresa; o colaborador não tem acesso por empresa.
+  const podeAnexar = usuario.perfil !== "COLABORADOR";
 
   const empresaParam = um(sp.empresa) || s.empresaId;
   const [storage, equipeDaEmpresa] = await Promise.all([
@@ -139,7 +141,7 @@ export default async function Pagina({ params, searchParams }: PageProps<"/solic
           <Card>
             <CardHeader className="flex flex-row items-center justify-between gap-2">
               <CardTitle className="text-base">Anexos</CardTitle>
-              {!rejeitada && (
+              {!rejeitada && podeAnexar && (
                 <EnviarDocumento
                   empresas={[{ id: s.empresaId, nome: s.empresa.nomeFantasia }]}
                   colaboradores={[]}

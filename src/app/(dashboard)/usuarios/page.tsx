@@ -10,12 +10,12 @@ import { FormUsuario } from "./form-usuario";
 
 export const metadata: Metadata = { title: "Usuários" };
 
-const TOM_PERFIL: Record<string, Tom> = { ADMIN: "info", ANALISTA: "neutro", CLIENTE: "neutro" };
+const TOM_PERFIL: Record<string, Tom> = { ADMIN: "info", ANALISTA: "neutro", CLIENTE: "neutro", COLABORADOR: "neutro" };
 
 export default async function Usuarios() {
   await exigirPerfil("ADMIN");
 
-  const [usuarios, empresas] = await Promise.all([
+  const [usuarios, empresas, colaboradores] = await Promise.all([
     db.usuario.findMany({
       orderBy: [{ ativo: "desc" }, { nome: "asc" }],
       select: {
@@ -28,14 +28,32 @@ export default async function Usuarios() {
       },
     }),
     db.empresa.findMany({ select: { id: true, nomeFantasia: true }, orderBy: { nomeFantasia: "asc" } }),
+    db.colaborador.findMany({
+      where: { situacao: { not: "DESLIGADO" } },
+      select: { id: true, nome: true, email: true, empresa: { select: { nomeFantasia: true } } },
+      orderBy: [{ nome: "asc" }],
+    }),
   ]);
+
+  // Vínculos de login de colaborador. Só consulta a tabela quando há usuários Colaborador
+  // (antes da migration 20261210000000 não existe nenhum, e a tabela também não).
+  const idsColaborador = usuarios.filter((u) => u.perfil === "COLABORADOR").map((u) => u.id);
+  const vinculos = idsColaborador.length
+    ? await db.usuarioColaborador.findMany({
+        where: { usuarioId: { in: idsColaborador } },
+        select: { usuarioId: true, colaborador: { select: { id: true, nome: true, empresa: { select: { nomeFantasia: true } } } } },
+      })
+    : [];
+  const vinculoDe = new Map(vinculos.map((v) => [v.usuarioId, v.colaborador]));
+  const ocupados = vinculos.map((v) => ({ usuarioId: v.usuarioId, colaboradorId: v.colaborador.id }));
+  const opcoesColaborador = colaboradores.map((c) => ({ id: c.id, nome: c.nome, email: c.email ?? "", empresa: c.empresa.nomeFantasia }));
 
   return (
     <>
       <CabecalhoPagina
         titulo="Usuários"
-        descricao="Equipe da assessoria e acessos das empresas clientes."
-        acoes={<FormUsuario empresas={empresas} />}
+        descricao="Equipe da assessoria, acessos das empresas clientes e dos colaboradores."
+        acoes={<FormUsuario empresas={empresas} colaboradores={opcoesColaborador} ocupados={ocupados} />}
       />
       <Card className="py-0">
         <Table>
@@ -59,7 +77,14 @@ export default async function Usuarios() {
                   <StatusBadge tom={TOM_PERFIL[u.perfil]}>{ROTULO_PERFIL[u.perfil]}</StatusBadge>
                 </TableCell>
                 <TableCell className="hidden max-w-xs truncate text-sm text-muted-foreground md:table-cell">
-                  {u.perfil === "ADMIN" ? "Todas" : u.empresas.map((e) => e.empresa.nomeFantasia).join(", ") || "—"}
+                  {u.perfil === "ADMIN"
+                    ? "Todas"
+                    : u.perfil === "COLABORADOR"
+                      ? (() => {
+                          const c = vinculoDe.get(u.id);
+                          return c ? `${c.empresa.nomeFantasia} · ${c.nome}` : "Sem cadastro vinculado";
+                        })()
+                      : u.empresas.map((e) => e.empresa.nomeFantasia).join(", ") || "—"}
                 </TableCell>
                 <TableCell>
                   <StatusBadge tom={u.ativo ? "ok" : "critico"}>{u.ativo ? "Ativo" : "Inativo"}</StatusBadge>
@@ -67,6 +92,8 @@ export default async function Usuarios() {
                 <TableCell>
                   <FormUsuario
                     empresas={empresas}
+                    colaboradores={opcoesColaborador}
+                    ocupados={ocupados}
                     usuario={{
                       id: u.id,
                       nome: u.nome,
@@ -74,6 +101,7 @@ export default async function Usuarios() {
                       perfil: u.perfil,
                       ativo: u.ativo,
                       empresaIds: u.empresas.map((e) => e.empresa.id),
+                      colaboradorId: vinculoDe.get(u.id)?.id ?? "",
                     }}
                   />
                 </TableCell>

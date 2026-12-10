@@ -3,6 +3,7 @@ import { cache } from "react";
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
+import { colaboradorDoUsuario } from "@/lib/colaborador-acesso";
 import type { Perfil } from "@/generated/prisma/enums";
 
 export type UsuarioAtual = {
@@ -10,8 +11,10 @@ export type UsuarioAtual = {
   nome: string;
   email: string;
   perfil: Perfil;
-  /** Empresas vinculadas (ANALISTA/CLIENTE). Para ADMIN é vazio: o admin vê todas. */
+  /** Empresas vinculadas (ANALISTA/CLIENTE). Para ADMIN é vazio: o admin vê todas. COLABORADOR: sempre vazio. */
   empresaIds: string[];
+  /** Somente no perfil COLABORADOR: o próprio cadastro. Nunca dá acesso à empresa inteira. */
+  colaborador: { id: string; empresaId: string } | null;
 };
 
 /**
@@ -36,12 +39,19 @@ export const obterUsuarioAtual = cache(async (): Promise<UsuarioAtual | null> =>
   });
   if (!usuario || !usuario.ativo) return null;
 
+  if (usuario.perfil === "COLABORADOR") {
+    const colaborador = await colaboradorDoUsuario(usuario.id);
+    if (!colaborador) return null;
+    return { id: usuario.id, nome: usuario.nome, email: usuario.email, perfil: usuario.perfil, empresaIds: [], colaborador };
+  }
+
   return {
     id: usuario.id,
     nome: usuario.nome,
     email: usuario.email,
     perfil: usuario.perfil,
     empresaIds: usuario.empresas.map((e) => e.empresaId),
+    colaborador: null,
   };
 });
 
@@ -49,6 +59,13 @@ export async function exigirUsuario(): Promise<UsuarioAtual> {
   const usuario = await obterUsuarioAtual();
   if (!usuario) redirect("/login");
   return usuario;
+}
+
+/** Usuário do perfil COLABORADOR, com o cadastro vinculado garantido. */
+export async function exigirColaborador(): Promise<UsuarioAtual & { colaborador: { id: string; empresaId: string } }> {
+  const usuario = await exigirPerfil("COLABORADOR");
+  if (!usuario.colaborador) redirect("/acesso-negado");
+  return usuario as UsuarioAtual & { colaborador: { id: string; empresaId: string } };
 }
 
 export async function exigirPerfil(...perfis: Perfil[]): Promise<UsuarioAtual> {

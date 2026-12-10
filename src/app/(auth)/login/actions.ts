@@ -9,7 +9,7 @@ export type EstadoLogin = { erro?: string };
 /** Só aceita redirecionamentos internos (evita open redirect via callbackUrl). */
 function destinoSeguro(url: unknown): string {
   if (typeof url !== "string" || !url.startsWith("/") || url.startsWith("//") || url.startsWith("/\\")) {
-    return "/visao-geral";
+    return "/"; // o proxy leva à página inicial do perfil
   }
   return url;
 }

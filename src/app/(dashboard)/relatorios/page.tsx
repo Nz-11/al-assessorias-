@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { ArrowLeftRight, Download, FileWarning, MessageSquare, Palmtree, UserMinus, UserPlus, Users } from "lucide-react";
-import { exigirUsuario } from "@/lib/sessao";
+import { exigirPerfil } from "@/lib/sessao";
 import { nomeDoEscopo, resolverEscopo } from "@/lib/escopo";
 import { hoje } from "@/lib/datas";
 import { comEmpresa, PARAM_EMPRESA, TODAS } from "@/lib/empresa-param";
@@ -19,7 +19,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 export const metadata: Metadata = { title: "Relatórios" };
 
 export default async function Pagina({ searchParams }: PageProps<"/relatorios">) {
-  const usuario = await exigirUsuario();
+  const usuario = await exigirPerfil("ADMIN", "ANALISTA", "CLIENTE");
   const sp = await searchParams;
   const escopo = await resolverEscopo(usuario, sp.empresa);
   const selecionada = escopo.todas ? TODAS : escopo.empresaId;

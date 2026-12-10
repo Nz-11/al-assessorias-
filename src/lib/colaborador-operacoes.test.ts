@@ -25,7 +25,7 @@ type Estado = Record<string, Reg[]>;
 
 const TABELAS = [
   "empresa", "colaborador", "dependente", "historicoColaborador", "periodoAquisitivo", "ferias", "afastamento",
-  "rescisao", "apuracaoPonto", "documento", "admissao", "alerta", "auditLog",
+  "rescisao", "apuracaoPonto", "documento", "admissao", "alerta", "auditLog", "usuarioColaborador",
 ] as const;
 
 function vazio(): Estado {
@@ -244,9 +244,9 @@ function deps(): DepsColaborador {
 
 // ───────────── Cenário ─────────────
 
-const ADMIN = { id: "u-admin", nome: "Admin", email: "a@x", perfil: "ADMIN" as const, empresaIds: [] };
-const ANALISTA = { id: "u-ana", nome: "Ana", email: "b@x", perfil: "ANALISTA" as const, empresaIds: ["emp-a", "emp-b"] };
-const CLIENTE = { id: "u-cli", nome: "Cli", email: "c@x", perfil: "CLIENTE" as const, empresaIds: ["emp-a", "emp-b"] };
+const ADMIN = { id: "u-admin", nome: "Admin", email: "a@x", perfil: "ADMIN" as const, empresaIds: [] , colaborador: null };
+const ANALISTA = { id: "u-ana", nome: "Ana", email: "b@x", perfil: "ANALISTA" as const, empresaIds: ["emp-a", "emp-b"] , colaborador: null };
+const CLIENTE = { id: "u-cli", nome: "Cli", email: "c@x", perfil: "CLIENTE" as const, empresaIds: ["emp-a", "emp-b"] , colaborador: null };
 
 const CPF = "52998224725";
 const CHAVE_DOC = "empresas/emp-a/colaboradores/col-1/11111111-aaaa.pdf";
@@ -717,7 +717,19 @@ describe("FKs de Colaborador com ON DELETE RESTRICT (migration 20261209000000)",
       apuracaoPonto: "Restrict",
       documento: "SetNull",
       alerta: "SetNull",
+      usuarioColaborador: "Cascade",
     });
+  });
+
+  test("excluir o colaborador remove junto o vínculo de login (perfil Colaborador)", async () => {
+    cenario();
+    estado.usuarioColaborador = [
+      { usuarioId: "u-colab", colaboradorId: "col-1" },
+      { usuarioId: "u-outro", colaboradorId: "col-2" },
+    ];
+    const r = await excluirColaborador(deps(), { colaboradorId: "col-1", senha: SENHA }, ADMIN);
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.deepEqual(estado.usuarioColaborador, [{ usuarioId: "u-outro", colaboradorId: "col-2" }]);
   });
 
   test("DELETE direto de colaborador com dependente ou histórico é recusado (nada é apagado)", async () => {

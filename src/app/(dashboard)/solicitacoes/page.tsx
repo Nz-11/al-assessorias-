@@ -45,7 +45,15 @@ export default async function Pagina({ searchParams }: PageProps<"/solicitacoes"
   const busca = um(sp.busca).trim();
   const dataHoje = hoje();
 
-  const where: Prisma.SolicitacaoWhereInput = { ...whereEmpresa(escopo) };
+  // Colaborador: só as solicitações que ele mesmo abriu. Demais perfis: pela empresa.
+  const colaborador = usuario.perfil === "COLABORADOR" ? usuario.colaborador : null;
+  const base: Prisma.SolicitacaoWhereInput = colaborador
+    ? { solicitanteId: usuario.id, empresaId: colaborador.empresaId }
+    : usuario.perfil === "COLABORADOR"
+      ? { id: { in: [] } }
+      : whereEmpresa(escopo);
+  const empresasDoAcesso = colaborador ? [colaborador.empresaId] : escopo.empresaIds;
+  const where: Prisma.SolicitacaoWhereInput = { ...base };
   if (filtro === "") where.status = { in: [...STATUS_SOLICITACAO_ABERTOS] };
   else if (filtro === "REJEITADA") where.status = { notIn: [...STATUS_SOLICITACAO_ABERTOS, "CONCLUIDA"] };
   else if (filtro !== "todas") where.status = filtro;
@@ -65,12 +73,12 @@ export default async function Pagina({ searchParams }: PageProps<"/solicitacoes"
         _count: { select: { comentarios: equipe ? true : { where: { interno: false } } } },
       },
     }),
-    db.solicitacao.groupBy({ by: ["status"], where: whereEmpresa(escopo), _count: { _all: true } }),
+    db.solicitacao.groupBy({ by: ["status"], where: base, _count: { _all: true } }),
     db.solicitacao.findMany({
-      where: { ...whereEmpresa(escopo), status: "CONCLUIDA", atualizadoEm: { gte: inicioDoMes(mesDeData(dataHoje)) } },
+      where: { ...base, status: "CONCLUIDA", atualizadoEm: { gte: inicioDoMes(mesDeData(dataHoje)) } },
       select: { criadoEm: true, atualizadoEm: true },
     }),
-    db.empresa.findMany({ where: { id: { in: escopo.empresaIds }, ativa: true }, select: { id: true, nomeFantasia: true }, orderBy: { nomeFantasia: "asc" } }),
+    db.empresa.findMany({ where: { id: { in: empresasDoAcesso }, ativa: true }, select: { id: true, nomeFantasia: true }, orderBy: { nomeFantasia: "asc" } }),
   ]);
   const conta = Object.fromEntries(contagens.map((c) => [c.status, c._count._all])) as Record<string, number>;
   const abertas = STATUS_SOLICITACAO_ABERTOS.reduce((s, x) => s + (conta[x] ?? 0), 0);
@@ -83,9 +91,9 @@ export default async function Pagina({ searchParams }: PageProps<"/solicitacoes"
   return (
     <>
       <CabecalhoPagina
-        titulo="Solicitações"
-        descricao={nomeDoEscopo(escopo)}
-        acoes={empresasAtivas.length > 0 && <NovaSolicitacao key={selecionada ?? "-"} empresas={empresasAtivas.map((e) => ({ id: e.id, nome: e.nomeFantasia }))} empresaPadrao={escopo.empresaId} empresaParam={selecionada} />}
+        titulo={colaborador ? "Minhas solicitações" : "Solicitações"}
+        descricao={colaborador ? "Pedidos que você enviou ao Departamento Pessoal" : nomeDoEscopo(escopo)}
+        acoes={empresasAtivas.length > 0 && <NovaSolicitacao key={selecionada ?? "-"} empresas={empresasAtivas.map((e) => ({ id: e.id, nome: e.nomeFantasia }))} empresaPadrao={colaborador ? colaborador.empresaId : escopo.empresaId} empresaParam={selecionada} />}
       />
 
       <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">

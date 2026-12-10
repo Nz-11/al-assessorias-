@@ -4,13 +4,13 @@ import { revalidatePath } from "next/cache";
 import { acao, ErroNegocio } from "@/lib/acao";
 import { db } from "@/lib/db";
 import { registrarAuditoria } from "@/lib/auditoria";
-import { podeAcessarEmpresa } from "@/lib/escopo";
+import { podeAcessarEmpresa, podeVerSolicitacao } from "@/lib/escopo";
 import { eEquipe, type UsuarioAtual } from "@/lib/sessao";
 import { enumAusenteNoBanco, MSG_MIGRATION_ETAPAS } from "@/lib/erros-db";
 import { ROTULO_STATUS_SOLICITACAO, TRANSICOES_EQUIPE } from "@/lib/solicitacoes";
 import { schemaComentario, schemaResponsavel, schemaSolicitacao, schemaStatusSolicitacao } from "@/lib/validacao/solicitacoes";
 
-const TODOS = ["ADMIN", "ANALISTA", "CLIENTE"] as const;
+const TODOS = ["ADMIN", "ANALISTA", "CLIENTE", "COLABORADOR"] as const;
 const EQUIPE = ["ADMIN", "ANALISTA"] as const;
 
 function revalidar() {
@@ -22,12 +22,14 @@ function revalidar() {
 
 async function solicitacaoDoUsuario(usuario: UsuarioAtual, id: string) {
   const s = await db.solicitacao.findUnique({ where: { id } });
-  if (!s || !(await podeAcessarEmpresa(usuario, s.empresaId))) throw new ErroNegocio("Solicitação não encontrada.");
+  if (!s || !(await podeVerSolicitacao(usuario, s))) throw new ErroNegocio("Solicitação não encontrada.");
   return s;
 }
 
 export const criarSolicitacao = acao({ schema: schemaSolicitacao, perfis: [...TODOS] }, async (d, usuario) => {
-  if (!(await podeAcessarEmpresa(usuario, d.empresaId))) throw new ErroNegocio("Empresa fora do seu acesso.");
+  // Colaborador abre solicitações só na empresa do próprio vínculo.
+  const permitida = usuario.perfil === "COLABORADOR" ? usuario.colaborador?.empresaId === d.empresaId : await podeAcessarEmpresa(usuario, d.empresaId);
+  if (!permitida) throw new ErroNegocio("Empresa fora do seu acesso.");
   const empresa = await db.empresa.findUnique({ where: { id: d.empresaId }, select: { ativa: true, analistaResponsavelId: true } });
   if (!empresa?.ativa) throw new ErroNegocio("Empresa inativa.");
   const id = await db.$transaction(async (tx) => {

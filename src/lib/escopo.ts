@@ -53,7 +53,17 @@ export function whereEmpresa(escopo: Escopo) {
 /** Garante que o usuário pode operar na empresa informada (usar em toda mutação). */
 export async function podeAcessarEmpresa(usuario: UsuarioAtual, empresaId: string): Promise<boolean> {
   if (usuario.perfil === "ADMIN") return true;
+  if (usuario.perfil === "COLABORADOR") return false; // só os próprios dados, nunca a empresa
   return usuario.empresaIds.includes(empresaId);
+}
+
+/**
+ * Solicitação visível ao usuário. COLABORADOR: só as que ele mesmo abriu, na empresa do vínculo.
+ * Demais perfis: pela empresa.
+ */
+export async function podeVerSolicitacao(usuario: UsuarioAtual, s: { empresaId: string; solicitanteId: string }): Promise<boolean> {
+  if (usuario.perfil === "COLABORADOR") return !!usuario.colaborador && s.solicitanteId === usuario.id && s.empresaId === usuario.colaborador.empresaId;
+  return podeAcessarEmpresa(usuario, s.empresaId);
 }
 
 /** Nome da empresa selecionada ou "Todas as empresas". */

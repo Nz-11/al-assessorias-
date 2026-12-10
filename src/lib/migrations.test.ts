@@ -28,8 +28,9 @@ describe("migration 20261209000000_dependente_historico_restrict", () => {
     for (const p of todas) assert.match(p, /^\d{14}_[a-z0-9_]+$/, p);
     const carimbos = todas.map((p) => p.slice(0, 14));
     assert.equal(new Set(carimbos).size, carimbos.length, "carimbos repetidos");
-    assert.equal(todas.at(-1), NOVA, "deve ser a última");
-    assert.ok(carimbos.slice(0, -1).every((c) => c < NOVA.slice(0, 14)));
+    const i = todas.indexOf(NOVA);
+    assert.ok(i >= 0, "migration ausente");
+    assert.ok(carimbos.slice(0, i).every((c) => c < NOVA.slice(0, 14)), "deve vir depois de todas as anteriores");
   });
 
   test("as constraints alteradas existem com esses nomes na init e não foram tocadas depois", () => {
