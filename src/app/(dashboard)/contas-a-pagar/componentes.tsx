@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useTransition } from "react";
-import { Ban, Banknote, Loader2, Plus } from "lucide-react";
+import { useRef, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { Ban, Banknote, CheckCircle2, Download, FileSpreadsheet, Loader2, Plus, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -11,7 +12,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Campo } from "@/components/form/campo";
 import { DialogoConfirmacao } from "@/components/dialogo-confirmacao";
 import { DialogoData } from "@/components/dialogo-data";
-import { formatarMoeda } from "@/lib/datas";
+import { formatarData, formatarMoeda } from "@/lib/datas";
+import type { LinhaPrevia } from "@/lib/importacao-contas-pagar";
 import {
   centavosParaTexto,
   CONDICOES,
@@ -235,6 +237,209 @@ export function NovaNotaFornecedor({ empresas, empresaPadrao, hojeIso }: { empre
             {pendente && <Loader2 className="animate-spin" />}
             Lançar nota
           </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ───────────── Importar planilha (somente equipe) ─────────────
+
+const ROTULO_FORMA_TXT: Record<string, string> = ROTULO_FORMA;
+
+export function ImportarNotas({ empresas, empresaPadrao }: { empresas: Empresa[]; empresaPadrao: string | null }) {
+  const router = useRouter();
+  const entrada = useRef<HTMLInputElement>(null);
+  const [aberto, setAberto] = useState(false);
+  const [empresaId, setEmpresaId] = useState(empresaPadrao ?? (empresas.length === 1 ? empresas[0].id : ""));
+  const [arquivo, setArquivo] = useState<File | null>(null);
+  const [linhas, setLinhas] = useState<LinhaPrevia[] | null>(null);
+  const [validas, setValidas] = useState(0);
+  const [erro, setErro] = useState("");
+  const [lendo, iniciarLeitura] = useTransition();
+  const [importando, iniciarImportacao] = useTransition();
+
+  function limpar() {
+    setArquivo(null);
+    setLinhas(null);
+    setValidas(0);
+    setErro("");
+    if (entrada.current) entrada.current.value = "";
+  }
+
+  async function enviar(acao: "previa" | "importar") {
+    const fd = new FormData();
+    fd.set("empresaId", empresaId);
+    fd.set("acao", acao);
+    if (arquivo) fd.set("arquivo", arquivo);
+    const r = await fetch("/api/contas-a-pagar/importar", { method: "POST", body: fd });
+    return (await r.json().catch(() => ({ ok: false, erro: "Resposta inválida do servidor." }))) as
+      | { ok: true; linhas?: LinhaPrevia[]; validas?: number; mensagem?: string }
+      | { ok: false; erro: string };
+  }
+
+  function verPrevia() {
+    iniciarLeitura(async () => {
+      setErro("");
+      setLinhas(null);
+      const r = await enviar("previa");
+      if (!r.ok) {
+        setErro(r.erro);
+        return;
+      }
+      setLinhas(r.linhas ?? []);
+      setValidas(r.validas ?? 0);
+    });
+  }
+
+  function importar() {
+    iniciarImportacao(async () => {
+      const r = await enviar("importar");
+      if (!r.ok) {
+        toast.error(r.erro);
+        return;
+      }
+      toast.success(r.mensagem ?? "Notas importadas.");
+      setAberto(false);
+      limpar();
+      router.refresh();
+    });
+  }
+
+  const comErro = linhas ? linhas.length - validas : 0;
+
+  return (
+    <Dialog
+      open={aberto}
+      onOpenChange={(v) => {
+        setAberto(v);
+        if (!v) limpar();
+      }}
+    >
+      <DialogTrigger asChild>
+        <Button variant="outline">
+          <FileSpreadsheet /> Importar Excel
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
+        <DialogHeader>
+          <DialogTitle>Importar notas de uma planilha</DialogTitle>
+          <DialogDescription>
+            Uma linha por nota: fornecedor, nº da nota, valor total, vencimento, parcelas e forma de pagamento. Antes de gravar, você vê a prévia com os erros de cada linha.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="grid gap-4">
+          <Button variant="link" className="h-auto justify-start p-0" asChild>
+            <a href="/api/contas-a-pagar/modelo">
+              <Download /> Baixar planilha modelo (.xlsx)
+            </a>
+          </Button>
+          <div className="grid gap-4 sm:grid-cols-2">
+            {empresas.length > 1 && (
+              <Campo rotulo="Empresa">
+                <Select
+                  value={empresaId}
+                  onValueChange={(v) => {
+                    setEmpresaId(v);
+                    setLinhas(null);
+                  }}
+                >
+                  <SelectTrigger className="w-full">
+                    <SelectValue placeholder="Selecione" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {empresas.map((e) => (
+                      <SelectItem key={e.id} value={e.id}>
+                        {e.nome}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Campo>
+            )}
+            <Campo id="imp-arquivo" rotulo="Planilha (.xlsx, .xls ou .csv)">
+              <Input
+                id="imp-arquivo"
+                ref={entrada}
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                onChange={(e) => {
+                  setArquivo(e.target.files?.[0] ?? null);
+                  setLinhas(null);
+                  setErro("");
+                }}
+              />
+            </Campo>
+          </div>
+          {erro && <p className="text-sm text-destructive">{erro}</p>}
+
+          {linhas && (
+            <div className="grid gap-2">
+              <p className="text-sm">
+                <span className="font-medium text-ok">{validas} {validas === 1 ? "nota pronta" : "notas prontas"} para importar</span>
+                {comErro > 0 && <span className="text-destructive"> · {comErro} {comErro === 1 ? "linha com erro será ignorada" : "linhas com erro serão ignoradas"}</span>}
+              </p>
+              <div className="max-h-80 overflow-auto rounded-md border">
+                <table className="w-full text-xs">
+                  <thead className="sticky top-0 bg-muted text-left">
+                    <tr>
+                      <th className="px-2 py-1.5">Linha</th>
+                      <th className="px-2 py-1.5">Fornecedor</th>
+                      <th className="px-2 py-1.5">Nº</th>
+                      <th className="px-2 py-1.5 text-right">Valor</th>
+                      <th className="px-2 py-1.5">Vencimento</th>
+                      <th className="px-2 py-1.5">Parc.</th>
+                      <th className="px-2 py-1.5">Forma</th>
+                      <th className="px-2 py-1.5">Situação</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {linhas.map((l) => (
+                      <tr key={l.linha} className={l.erros.length ? "bg-critico-bg/40" : undefined}>
+                        <td className="px-2 py-1.5 text-muted-foreground">{l.linha}</td>
+                        <td className="max-w-48 truncate px-2 py-1.5">{l.fornecedor || "—"}</td>
+                        <td className="px-2 py-1.5">{l.numero || "—"}</td>
+                        <td className="px-2 py-1.5 text-right tabular-nums">{l.valor === null ? "—" : formatarMoeda(l.valor)}</td>
+                        <td className="px-2 py-1.5">{l.vencimento ? formatarData(new Date(`${l.vencimento}T00:00:00Z`)) : "—"}</td>
+                        <td className="px-2 py-1.5">{l.parcelas > 1 ? `${l.parcelas}x` : "À vista"}</td>
+                        <td className="px-2 py-1.5">{l.forma ? ROTULO_FORMA_TXT[l.forma] : "—"}</td>
+                        <td className="px-2 py-1.5">
+                          {l.erros.length ? (
+                            <span className="flex items-start gap-1 text-destructive">
+                              <XCircle className="mt-0.5 size-3 shrink-0" />
+                              {l.erros.join(" ")}
+                            </span>
+                          ) : (
+                            <span className="flex items-center gap-1 text-ok">
+                              <CheckCircle2 className="size-3" /> OK
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setAberto(false)} disabled={importando}>
+            Cancelar
+          </Button>
+          {linhas && validas > 0 ? (
+            <Button onClick={importar} disabled={importando}>
+              {importando && <Loader2 className="animate-spin" />}
+              Importar {validas} {validas === 1 ? "nota" : "notas"}
+            </Button>
+          ) : (
+            <Button onClick={verPrevia} disabled={!arquivo || !empresaId || lendo}>
+              {lendo && <Loader2 className="animate-spin" />}
+              Ver prévia
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

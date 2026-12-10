@@ -5,24 +5,13 @@ import { acao, ErroNegocio } from "@/lib/acao";
 import { db } from "@/lib/db";
 import { registrarAuditoria } from "@/lib/auditoria";
 import { podeAcessarEmpresa } from "@/lib/escopo";
-import { deIso } from "@/lib/datas";
 import { estruturaFinanceira, MSG_ESTRUTURA_BASICA, tabelaFinanceiroAusente } from "@/lib/dal/financeiro";
-import { CATEGORIA_FORNECEDORES, ORIGEM_NOTA_FORNECEDOR, ROTULO_CONDICAO, ROTULO_FORMA } from "@/lib/contas-pagar";
+import { paraCentavos } from "@/lib/contas-pagar";
+import { chaveNota, criarNotaFornecedor, MSG_MIGRATION_CONTAS_PAGAR, notasJaLancadas, tabelaNotaAusente } from "@/lib/contas-pagar-servidor";
 import { lerMoeda } from "@/lib/validacao/cadastros";
 import { schemaCancelarNotaFornecedor, schemaNotaFornecedor } from "@/lib/validacao/contas-pagar";
 
 const EQUIPE = ["ADMIN", "ANALISTA"] as const;
-
-// Arquivo "use server": só funções assíncronas podem ser exportadas.
-const MSG_MIGRATION_CONTAS_PAGAR =
-  "Contas a pagar depende da migration 20261211000000_notas_fornecedor, que ainda não foi aplicada no banco. Nada foi gravado.";
-
-/** Tabelas desta migration ausentes (o restante do financeiro pode existir). */
-function tabelaNotaAusente(e: unknown): boolean {
-  const msg = e instanceof Error ? e.message : String(e);
-  const p2021 = typeof e === "object" && e !== null && "code" in e && (e as { code: string }).code === "P2021";
-  return p2021 || (/NotaFornecedor|CondicaoPagamento|FormaPagamento/.test(msg) && /does not exist|não existe/i.test(msg));
-}
 
 function revalidar() {
   revalidatePath("/contas-a-pagar");
@@ -40,60 +29,29 @@ export const salvarNotaFornecedor = acao({ schema: schemaNotaFornecedor, perfis:
 
   const total = lerMoeda(d.valorTotal);
   const n = d.parcelas.length;
-  const forma = ROTULO_FORMA[d.formaPagamento];
 
   try {
-    const duplicada = await db.notaFornecedor.findFirst({
-      where: { empresaId: d.empresaId, numero: d.numero, fornecedor: { equals: d.fornecedor, mode: "insensitive" }, situacao: "ATIVA" },
-      select: { id: true },
-    });
-    if (duplicada) return { ok: false as const, erro: "Esta nota já foi lançada para este fornecedor.", campos: { numero: ["Nota já lançada para este fornecedor."] } };
+    const ja = await notasJaLancadas(d.empresaId, [d.numero]);
+    if (ja.has(chaveNota(d.fornecedor, d.numero))) return { ok: false as const, erro: "Esta nota já foi lançada para este fornecedor.", campos: { numero: ["Nota já lançada para este fornecedor."] } };
 
-    const id = await db.$transaction(async (tx) => {
-      const nota = await tx.notaFornecedor.create({
-        data: {
+    const id = await db.$transaction((tx) =>
+      criarNotaFornecedor(
+        tx,
+        {
           empresaId: d.empresaId,
           fornecedor: d.fornecedor,
           numero: d.numero,
-          valorTotal: total.toFixed(2),
+          totalCentavos: paraCentavos(total),
           condicao: d.condicao,
           formaPagamento: d.formaPagamento,
-          observacao: d.observacao || null,
-          criadoPorId: usuario.id,
+          parcelas: d.parcelas.map((p) => ({ vencimento: p.vencimento, centavos: paraCentavos(lerMoeda(p.valor)) })),
+          observacao: d.observacao,
         },
-        select: { id: true },
-      });
-      for (const [i, p] of d.parcelas.entries()) {
-        const vencimento = deIso(p.vencimento);
-        const l = await tx.lancamentoFinanceiro.create({
-          data: {
-            empresaId: d.empresaId,
-            tipo: "DESPESA",
-            descricao: `NF ${d.numero} · ${d.fornecedor}${n > 1 ? ` (${i + 1}/${n})` : ""}`,
-            categoria: CATEGORIA_FORNECEDORES,
-            valor: lerMoeda(p.valor).toFixed(2),
-            vencimento,
-            observacao: `${ROTULO_CONDICAO[d.condicao]} · ${forma}`,
-            criadoPorId: usuario.id,
-            ...(completa ? { origem: ORIGEM_NOTA_FORNECEDOR, competencia: new Date(Date.UTC(vencimento.getUTCFullYear(), vencimento.getUTCMonth(), 1)) } : {}),
-          },
-          select: { id: true },
-        });
-        await tx.parcelaNotaFornecedor.create({ data: { notaId: nota.id, numero: i + 1, lancamentoId: l.id } });
-      }
-      await registrarAuditoria(
-        {
-          usuarioId: usuario.id,
-          empresaId: d.empresaId,
-          entidade: "NotaFornecedor",
-          entidadeId: nota.id,
-          acao: "CRIAR",
-          depois: { fornecedor: d.fornecedor, numero: d.numero, valorTotal: total, condicao: d.condicao, formaPagamento: d.formaPagamento, parcelas: d.parcelas },
-        },
-        tx,
-      );
-      return nota.id;
-    });
+        usuario.id,
+        completa,
+        "MANUAL",
+      ),
+    );
     revalidar();
     return { ok: true as const, dados: { id }, mensagem: n > 1 ? `Nota lançada em ${n} parcelas.` : "Nota lançada." };
   } catch (e) {

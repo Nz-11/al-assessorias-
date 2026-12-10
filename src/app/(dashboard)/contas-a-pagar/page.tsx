@@ -23,7 +23,7 @@ import { Indicador } from "@/components/indicador";
 import { Segmentos } from "@/components/segmentos";
 import { StatusBadge } from "@/components/status-badge";
 import { Card, CardHeader } from "@/components/ui/card";
-import { CancelarNota, NovaNotaFornecedor, PagarParcela } from "./componentes";
+import { CancelarNota, ImportarNotas, NovaNotaFornecedor, PagarParcela } from "./componentes";
 
 export const metadata: Metadata = { title: "Contas a pagar" };
 
@@ -133,7 +133,12 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<R
         descricao={equipe ? `${nomeDoEscopo(escopo)} · notas de fornecedores visíveis ao cliente` : nomeDoEscopo(escopo)}
         acoes={
           equipe &&
-          empresasLancamento.length > 0 && <NovaNotaFornecedor key={selecionada ?? "-"} empresas={empresasLancamento} empresaPadrao={escopo.empresaId} hojeIso={paraIso(dataHoje)} />
+          empresasLancamento.length > 0 && (
+            <>
+              <ImportarNotas key={`imp-${selecionada ?? "-"}`} empresas={empresasLancamento} empresaPadrao={escopo.empresaId} />
+              <NovaNotaFornecedor key={selecionada ?? "-"} empresas={empresasLancamento} empresaPadrao={escopo.empresaId} hojeIso={paraIso(dataHoje)} />
+            </>
+          )
         }
       />
 
