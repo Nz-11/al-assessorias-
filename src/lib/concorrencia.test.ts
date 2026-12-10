@@ -147,6 +147,7 @@ describe("auditoria estática: gravações ligadas ao colaborador conferem a lin
     ["app/(dashboard)/rescisoes/actions.ts", "corrigirDatasRescisao", "alteracao"],
     ["app/(dashboard)/ponto/actions.ts", "alterarJornada", "alteracao"],
     ["app/(dashboard)/ponto/actions.ts", "salvarApuracao", "compartilhado"],
+    ["app/(dashboard)/documentos/actions.ts", "excluirDocumento", "compartilhado"],
   ];
   for (const [arquivo, nome, modo] of casos) {
     test(`${nome}: trava (${modo}) antes da primeira gravação`, () => {

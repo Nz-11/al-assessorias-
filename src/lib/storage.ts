@@ -417,6 +417,25 @@ export async function conferirArquivo(chave: string): Promise<{ tamanho: number;
 }
 
 /**
+ * Remove o arquivo de um documento cujo registro acabou de ser excluído (exclusão confirmada pela
+ * equipe). Nunca lança; false = o arquivo ficou no Storage e o chamador avisa.
+ */
+export async function removerArquivoExcluido(chave: string): Promise<boolean> {
+  const c = config();
+  if (!c.ok) return false;
+  try {
+    const r = await requisitar("remover", `${c.origem}/storage/v1/object/${encodeURIComponent(BUCKET)}/${caminho(chave)}`, {
+      method: "DELETE",
+      headers: cabecalhos(c),
+    });
+    if (!r.ok) registrarHttp("remover", r.status, await erroStorage(r));
+    return r.ok;
+  } catch {
+    return false; // diagnóstico já registrado por requisitar()
+  }
+}
+
+/**
  * Remove um objeto e informa se conseguiu. Uso restrito: apagar o ORIGINAL de um arquivo que já
  * foi copiado, conferido e para o qual os registros já apontam (troca de empresa concluída).
  * Nunca lança; o chamador registra a pendência quando o resultado é false.

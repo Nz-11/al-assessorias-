@@ -2,7 +2,7 @@
 
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Loader2, Pencil, Upload } from "lucide-react";
+import { Loader2, Pencil, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import type { TipoDocumento } from "@/generated/prisma/enums";
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Campo } from "@/components/form/campo";
 import { formatarTamanho, ROTULO_TIPO_DOCUMENTO, TAMANHO_MAXIMO, TIPOS_COM_VALIDADE, TIPOS_DOCUMENTO } from "@/lib/documentos";
-import { atualizarDocumento } from "./actions";
+import { atualizarDocumento, excluirDocumento } from "./actions";
 
 export type OpcaoEmpresa = { id: string; nome: string };
 export type OpcaoColaborador = { id: string; nome: string; empresaId: string };
@@ -277,6 +277,77 @@ export function EditarDocumento({ id, nome, validade, assinaturaPendente }: { id
           >
             {pendente && <Loader2 className="animate-spin" />}
             Salvar
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Apagar documento (equipe): confirma com a senha. O servidor recusa documentos já assinados. */
+export function ExcluirDocumento({ id, nome }: { id: string; nome: string }) {
+  const [aberto, setAberto] = useState(false);
+  const [senha, setSenha] = useState("");
+  const [erro, setErro] = useState("");
+  const [pendente, iniciar] = useTransition();
+
+  function confirmar() {
+    iniciar(async () => {
+      setErro("");
+      const r = await excluirDocumento({ id, senha });
+      if (!r.ok) {
+        setSenha("");
+        if (r.campos?.senha) setErro(r.campos.senha[0]);
+        toast.error(r.erro);
+        return;
+      }
+      toast.success(r.mensagem);
+      setAberto(false);
+    });
+  }
+
+  return (
+    <Dialog
+      open={aberto}
+      onOpenChange={(v) => {
+        setAberto(v);
+        setSenha("");
+        setErro("");
+      }}
+    >
+      <DialogTrigger asChild>
+        <Button size="icon-sm" variant="ghost" className="text-destructive hover:text-destructive" aria-label={`Apagar ${nome}`} title="Apagar documento">
+          <Trash2 />
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Apagar “{nome}”?</DialogTitle>
+          <DialogDescription>
+            O registro e o arquivo são apagados de forma permanente; fica só o registro na auditoria. Pedidos de assinatura não concluídos deste documento também são removidos.
+            Documentos já assinados não podem ser apagados.
+          </DialogDescription>
+        </DialogHeader>
+        <Campo id={`apagar-doc-${id}`} rotulo="Para confirmar, digite a sua senha de acesso" erro={erro}>
+          <Input
+            id={`apagar-doc-${id}`}
+            type="password"
+            autoComplete="current-password"
+            value={senha}
+            onChange={(e) => setSenha(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && senha && !pendente) confirmar();
+            }}
+            aria-invalid={!!erro}
+          />
+        </Campo>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setAberto(false)} disabled={pendente}>
+            Cancelar
+          </Button>
+          <Button variant="destructive" onClick={confirmar} disabled={!senha || pendente}>
+            {pendente && <Loader2 className="animate-spin" />}
+            Apagar definitivamente
           </Button>
         </DialogFooter>
       </DialogContent>
