@@ -6,13 +6,24 @@ import { podeAcessarEmpresa } from "@/lib/escopo";
 import { registrarAuditoria } from "@/lib/auditoria";
 import { estruturaFinanceira, MSG_ESTRUTURA_BASICA, tabelaFinanceiroAusente } from "@/lib/dal/financeiro";
 import { ErroArquivo, EXTENSOES_PLANILHA, lerPlanilha, TAMANHO_MAXIMO_PLANILHA } from "@/lib/planilhas";
-import { interpretarPlanilhaContas, type LinhaImportada, type LinhaPrevia } from "@/lib/importacao-contas-pagar";
+import { amostra, CAMPOS, interpretarPlanilhaContas, SEM_NUMERO, type LinhaImportada, type LinhaPrevia, type Mapeamento } from "@/lib/importacao-contas-pagar";
+import { FORMAS } from "@/lib/contas-pagar";
 import { chaveNota, criarNotaFornecedor, MSG_MIGRATION_CONTAS_PAGAR, notasJaLancadas, tabelaNotaAusente } from "@/lib/contas-pagar-servidor";
 
 const resposta = (status: number, corpo: object) => Response.json(corpo, { status, headers: { "cache-control": "no-store" } });
 const erro = (status: number, mensagem: string) => resposta(status, { ok: false, erro: mensagem });
 
-const schemaCampos = z.object({ empresaId: z.string().min(1).max(64), acao: z.enum(["previa", "importar"]) });
+const schemaCampos = z.object({
+  empresaId: z.string().min(1).max(64),
+  acao: z.enum(["previa", "importar"]),
+  formaPadrao: z.enum(FORMAS).nullable(),
+  mapeamento: z.string().max(2000).nullable(),
+});
+const indice = z.number().int().min(-1).max(99);
+const schemaMapeamento = z.object({
+  linhaCabecalho: z.number().int().min(-1).max(1000),
+  colunas: z.object(Object.fromEntries(CAMPOS.map((c) => [c, indice.optional()])) as Record<(typeof CAMPOS)[number], z.ZodOptional<typeof indice>>),
+});
 
 const previa = (l: LinhaImportada, jaLancada: boolean): LinhaPrevia => ({
   linha: l.linha,
@@ -45,9 +56,26 @@ export async function POST(req: Request) {
   } catch {
     return erro(400, "Envio inválido.");
   }
-  const campos = schemaCampos.safeParse({ empresaId: form.get("empresaId"), acao: form.get("acao") });
+  const campos = schemaCampos.safeParse({
+    empresaId: form.get("empresaId"),
+    acao: form.get("acao"),
+    formaPadrao: form.get("formaPadrao") || null,
+    mapeamento: form.get("mapeamento") || null,
+  });
   if (!campos.success) return erro(400, "Selecione a empresa.");
-  const { empresaId, acao } = campos.data;
+  const { empresaId, acao, formaPadrao } = campos.data;
+  let mapeamento: Mapeamento | undefined;
+  if (campos.data.mapeamento) {
+    let bruto: unknown = null;
+    try {
+      bruto = JSON.parse(campos.data.mapeamento);
+    } catch {
+      return erro(400, "Indicação de colunas inválida.");
+    }
+    const m = schemaMapeamento.safeParse(bruto);
+    if (!m.success) return erro(400, "Indicação de colunas inválida.");
+    mapeamento = m.data;
+  }
   if (!(await podeAcessarEmpresa(usuario, empresaId))) return erro(404, "Empresa não encontrada.");
   const empresa = await db.empresa.findUnique({ where: { id: empresaId }, select: { ativa: true } });
   if (!empresa?.ativa) return erro(400, "Empresa inativa ou inexistente.");
@@ -66,16 +94,18 @@ export async function POST(req: Request) {
     console.error("[contas-a-pagar] leitura da planilha", e);
     return erro(400, "Não foi possível ler a planilha. Confira se é .xlsx, .xls ou .csv.");
   }
-  const r = interpretarPlanilhaContas(lido.linhas);
+  const r = interpretarPlanilhaContas(lido.linhas, { mapeamento, formaPadrao });
   if ("erro" in r) return erro(400, r.erro);
+  // Colunas não reconhecidas: devolve a amostra para o usuário indicar (nada é gravado).
+  if ("mapear" in r) return acao === "previa" ? resposta(200, { ok: true, mapear: r.mapear, motivo: r.motivo }) : erro(400, r.motivo);
 
   try {
-    const ja = await notasJaLancadas(empresaId, r.linhas.filter((l) => l.numero).map((l) => l.numero));
-    const jaLancada = (l: LinhaImportada) => ja.has(chaveNota(l.fornecedor, l.numero));
+    const ja = await notasJaLancadas(empresaId, r.linhas.filter((l) => l.numero !== SEM_NUMERO).map((l) => l.numero));
+    const jaLancada = (l: LinhaImportada) => l.numero !== SEM_NUMERO && ja.has(chaveNota(l.fornecedor, l.numero));
     const linhas = r.linhas.map((l) => previa(l, jaLancada(l)));
     const validas = r.linhas.filter((l) => l.erros.length === 0 && !jaLancada(l));
 
-    if (acao === "previa") return resposta(200, { ok: true, linhas, validas: validas.length });
+    if (acao === "previa") return resposta(200, { ok: true, linhas, validas: validas.length, mapeamento: r.mapeamento, amostra: amostra(lido.linhas, r.mapeamento) });
     if (validas.length === 0) return erro(400, "Nenhuma linha válida para importar.");
 
     const ids = await db.$transaction(

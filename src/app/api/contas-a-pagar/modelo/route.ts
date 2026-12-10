@@ -31,13 +31,13 @@ export async function GET() {
       colunas: [{ titulo: "Coluna", largura: 22 }, { titulo: "Como preencher", largura: 90 }],
       linhas: [
         ["Fornecedor*", "Nome do fornecedor."],
-        ["Nº da nota*", "Número da nota fiscal."],
+        ["Nº da nota", "Número da nota fiscal (opcional; sem número entra como S/N)."],
         ["Valor total*", "Valor total da nota, ex.: 1500 ou 1.500,00."],
         ["Vencimento*", "Data no formato dd/mm/aaaa. Se parcelado, é o 1º vencimento; as demais parcelas vencem mês a mês."],
         ["Parcelas", "Quantidade de parcelas (1 a 48). Vazio ou 1 = à vista. O valor é dividido igualmente."],
-        ["Forma de pagamento*", "Boleto, Pix ou Cartão."],
+        ["Forma de pagamento", "Boleto, Pix ou Cartão (opcional; vazio = forma padrão escolhida na importação)."],
         ["Observação", "Opcional."],
-        ["", "Uma linha por nota. Notas já lançadas (mesmo fornecedor e número) são ignoradas. Máximo de 300 notas por arquivo."],
+        ["", "Uma linha por nota. Notas já lançadas (mesmo fornecedor e número) são ignoradas. Máximo de 300 notas por arquivo. Também é possível importar a sua própria planilha: se as colunas não forem reconhecidas, o app pede para indicar qual é qual."],
       ],
     },
   ]);

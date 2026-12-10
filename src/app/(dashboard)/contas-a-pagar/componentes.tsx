@@ -13,7 +13,7 @@ import { Campo } from "@/components/form/campo";
 import { DialogoConfirmacao } from "@/components/dialogo-confirmacao";
 import { DialogoData } from "@/components/dialogo-data";
 import { formatarData, formatarMoeda } from "@/lib/datas";
-import type { LinhaPrevia } from "@/lib/importacao-contas-pagar";
+import { CAMPOS, CAMPOS_OBRIGATORIOS, ROTULO_CAMPO, type Amostra, type Campo as CampoPlanilha, type LinhaPrevia, type Mapeamento } from "@/lib/importacao-contas-pagar";
 import {
   centavosParaTexto,
   CONDICOES,
@@ -253,6 +253,11 @@ export function ImportarNotas({ empresas, empresaPadrao }: { empresas: Empresa[]
   const [aberto, setAberto] = useState(false);
   const [empresaId, setEmpresaId] = useState(empresaPadrao ?? (empresas.length === 1 ? empresas[0].id : ""));
   const [arquivo, setArquivo] = useState<File | null>(null);
+  const [formaPadrao, setFormaPadrao] = useState<Forma>("BOLETO");
+  const [mapeamento, setMapeamento] = useState<Mapeamento | null>(null);
+  const [amostra, setAmostra] = useState<Amostra | null>(null);
+  const [editandoColunas, setEditandoColunas] = useState(false);
+  const [motivo, setMotivo] = useState("");
   const [linhas, setLinhas] = useState<LinhaPrevia[] | null>(null);
   const [validas, setValidas] = useState(0);
   const [erro, setErro] = useState("");
@@ -261,32 +266,52 @@ export function ImportarNotas({ empresas, empresaPadrao }: { empresas: Empresa[]
 
   function limpar() {
     setArquivo(null);
+    setMapeamento(null);
+    setAmostra(null);
+    setEditandoColunas(false);
+    setMotivo("");
     setLinhas(null);
     setValidas(0);
     setErro("");
     if (entrada.current) entrada.current.value = "";
   }
 
-  async function enviar(acao: "previa" | "importar") {
+  type Resp =
+    | { ok: true; linhas?: LinhaPrevia[]; validas?: number; mensagem?: string; mapeamento?: Mapeamento; amostra?: Amostra; mapear?: Amostra; motivo?: string }
+    | { ok: false; erro: string };
+
+  async function enviar(acao: "previa" | "importar", mapa: Mapeamento | null): Promise<Resp> {
     const fd = new FormData();
     fd.set("empresaId", empresaId);
     fd.set("acao", acao);
+    fd.set("formaPadrao", formaPadrao);
+    if (mapa) fd.set("mapeamento", JSON.stringify(mapa));
     if (arquivo) fd.set("arquivo", arquivo);
     const r = await fetch("/api/contas-a-pagar/importar", { method: "POST", body: fd });
-    return (await r.json().catch(() => ({ ok: false, erro: "Resposta inválida do servidor." }))) as
-      | { ok: true; linhas?: LinhaPrevia[]; validas?: number; mensagem?: string }
-      | { ok: false; erro: string };
+    return (await r.json().catch(() => ({ ok: false, erro: "Resposta inválida do servidor." }))) as Resp;
   }
 
-  function verPrevia() {
+  function verPrevia(mapa: Mapeamento | null = mapeamento) {
     iniciarLeitura(async () => {
       setErro("");
       setLinhas(null);
-      const r = await enviar("previa");
+      const r = await enviar("previa", mapa);
       if (!r.ok) {
         setErro(r.erro);
         return;
       }
+      if (r.mapear) {
+        // Colunas não reconhecidas: o usuário indica qual é qual.
+        setAmostra(r.mapear);
+        setMapeamento(r.mapear.sugestao);
+        setMotivo(r.motivo ?? "");
+        setEditandoColunas(true);
+        return;
+      }
+      setMotivo("");
+      setEditandoColunas(false);
+      if (r.mapeamento) setMapeamento(r.mapeamento);
+      if (r.amostra) setAmostra(r.amostra);
       setLinhas(r.linhas ?? []);
       setValidas(r.validas ?? 0);
     });
@@ -294,7 +319,7 @@ export function ImportarNotas({ empresas, empresaPadrao }: { empresas: Empresa[]
 
   function importar() {
     iniciarImportacao(async () => {
-      const r = await enviar("importar");
+      const r = await enviar("importar", mapeamento);
       if (!r.ok) {
         toast.error(r.erro);
         return;
@@ -306,7 +331,20 @@ export function ImportarNotas({ empresas, empresaPadrao }: { empresas: Empresa[]
     });
   }
 
+  function mudarColuna(campo: CampoPlanilha, valor: string) {
+    setMapeamento((m) => ({ linhaCabecalho: m?.linhaCabecalho ?? 0, colunas: { ...(m?.colunas ?? {}), [campo]: Number(valor) } }));
+    setLinhas(null);
+  }
+
   const comErro = linhas ? linhas.length - validas : 0;
+  const letra = (j: number) => (j < 26 ? String.fromCharCode(65 + j) : `${String.fromCharCode(64 + Math.floor(j / 26))}${String.fromCharCode(65 + (j % 26))}`);
+  const tituloColuna = (j: number) => {
+    if (!amostra) return letra(j);
+    const cab = mapeamento && mapeamento.linhaCabecalho >= 0 ? amostra.linhas[mapeamento.linhaCabecalho]?.[j] : "";
+    const exemplo = cab || amostra.linhas.find((l, i) => i > (mapeamento?.linhaCabecalho ?? -1) && l[j])?.[j] || "";
+    return exemplo ? `${letra(j)} · ${exemplo}` : letra(j);
+  };
+  const faltaObrigatoria = !mapeamento || CAMPOS_OBRIGATORIOS.some((c) => (mapeamento.colunas[c] ?? -1) < 0);
 
   return (
     <Dialog
@@ -325,17 +363,17 @@ export function ImportarNotas({ empresas, empresaPadrao }: { empresas: Empresa[]
         <DialogHeader>
           <DialogTitle>Importar notas de uma planilha</DialogTitle>
           <DialogDescription>
-            Uma linha por nota: fornecedor, nº da nota, valor total, vencimento, parcelas e forma de pagamento. Antes de gravar, você vê a prévia com os erros de cada linha.
+            Uma linha por nota. Obrigatórios: fornecedor, valor e vencimento. Pode usar a sua própria planilha: se o app não reconhecer as colunas, você indica qual é qual.
           </DialogDescription>
         </DialogHeader>
 
         <div className="grid gap-4">
           <Button variant="link" className="h-auto justify-start p-0" asChild>
             <a href="/api/contas-a-pagar/modelo">
-              <Download /> Baixar planilha modelo (.xlsx)
+              <Download /> Baixar planilha modelo (.xlsx), opcional
             </a>
           </Button>
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-3">
             {empresas.length > 1 && (
               <Campo rotulo="Empresa">
                 <Select
@@ -366,20 +404,130 @@ export function ImportarNotas({ empresas, empresaPadrao }: { empresas: Empresa[]
                 accept=".xlsx,.xls,.csv"
                 onChange={(e) => {
                   setArquivo(e.target.files?.[0] ?? null);
+                  setMapeamento(null);
+                  setAmostra(null);
+                  setEditandoColunas(false);
+                  setMotivo("");
                   setLinhas(null);
                   setErro("");
                 }}
               />
             </Campo>
+            <Campo rotulo="Forma de pagamento padrão" dica="Usada quando a planilha não informa a forma.">
+              <Select
+                value={formaPadrao}
+                onValueChange={(v) => {
+                  setFormaPadrao(v as Forma);
+                  setLinhas(null);
+                }}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {FORMAS.map((x) => (
+                    <SelectItem key={x} value={x}>
+                      {ROTULO_FORMA[x]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Campo>
           </div>
           {erro && <p className="text-sm text-destructive">{erro}</p>}
 
+          {editandoColunas && amostra && mapeamento && (
+            <div className="grid gap-3 rounded-md border p-3">
+              {motivo && <p className="text-sm text-atencao">{motivo}</p>}
+              <div className="max-h-48 overflow-auto rounded border">
+                <table className="w-full text-xs">
+                  <thead className="sticky top-0 bg-muted">
+                    <tr>
+                      <th className="px-2 py-1 text-left">Linha</th>
+                      {Array.from({ length: amostra.colunas }, (_, j) => (
+                        <th key={j} className="px-2 py-1 text-left">
+                          {letra(j)}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {amostra.linhas.slice(0, 8).map((l, i) => (
+                      <tr key={i} className={i === mapeamento.linhaCabecalho ? "bg-info-bg font-medium" : undefined}>
+                        <td className="px-2 py-1 text-muted-foreground">{i + 1}</td>
+                        {l.map((c, j) => (
+                          <td key={j} className="max-w-40 truncate px-2 py-1">
+                            {c}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Campo rotulo="Linha do cabeçalho">
+                  <Select
+                    value={String(mapeamento.linhaCabecalho)}
+                    onValueChange={(v) => {
+                      setMapeamento((m) => ({ colunas: m?.colunas ?? {}, linhaCabecalho: Number(v) }));
+                      setLinhas(null);
+                    }}
+                  >
+                    <SelectTrigger className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="-1">Sem cabeçalho (notas desde a linha 1)</SelectItem>
+                      {amostra.linhas.map((_, i) => (
+                        <SelectItem key={i} value={String(i)}>
+                          Linha {i + 1}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Campo>
+                {CAMPOS.map((campo) => (
+                  <Campo key={campo} rotulo={`${ROTULO_CAMPO[campo]}${CAMPOS_OBRIGATORIOS.includes(campo) ? " *" : ""}`}>
+                    <Select value={String(mapeamento.colunas[campo] ?? -1)} onValueChange={(v) => mudarColuna(campo, v)}>
+                      <SelectTrigger className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="-1">{CAMPOS_OBRIGATORIOS.includes(campo) ? "Escolha a coluna" : "Não tem na planilha"}</SelectItem>
+                        {Array.from({ length: amostra.colunas }, (_, j) => (
+                          <SelectItem key={j} value={String(j)}>
+                            {tituloColuna(j)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </Campo>
+                ))}
+              </div>
+            </div>
+          )}
+
           {linhas && (
             <div className="grid gap-2">
-              <p className="text-sm">
-                <span className="font-medium text-ok">{validas} {validas === 1 ? "nota pronta" : "notas prontas"} para importar</span>
-                {comErro > 0 && <span className="text-destructive"> · {comErro} {comErro === 1 ? "linha com erro será ignorada" : "linhas com erro serão ignoradas"}</span>}
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm">
+                  <span className="font-medium text-ok">
+                    {validas} {validas === 1 ? "nota pronta" : "notas prontas"} para importar
+                  </span>
+                  {comErro > 0 && (
+                    <span className="text-destructive">
+                      {" "}
+                      · {comErro} {comErro === 1 ? "linha com erro será ignorada" : "linhas com erro serão ignoradas"}
+                    </span>
+                  )}
+                </p>
+                {amostra && (
+                  <Button variant="link" size="sm" className="h-auto p-0" onClick={() => setEditandoColunas((v) => !v)}>
+                    {editandoColunas ? "Fechar colunas" : "Ajustar colunas"}
+                  </Button>
+                )}
+              </div>
               <div className="max-h-80 overflow-auto rounded-md border">
                 <table className="w-full text-xs">
                   <thead className="sticky top-0 bg-muted text-left">
@@ -429,13 +577,13 @@ export function ImportarNotas({ empresas, empresaPadrao }: { empresas: Empresa[]
           <Button variant="outline" onClick={() => setAberto(false)} disabled={importando}>
             Cancelar
           </Button>
-          {linhas && validas > 0 ? (
+          {linhas && validas > 0 && !editandoColunas ? (
             <Button onClick={importar} disabled={importando}>
               {importando && <Loader2 className="animate-spin" />}
               Importar {validas} {validas === 1 ? "nota" : "notas"}
             </Button>
           ) : (
-            <Button onClick={verPrevia} disabled={!arquivo || !empresaId || lendo}>
+            <Button onClick={() => verPrevia()} disabled={!arquivo || !empresaId || lendo || (editandoColunas && faltaObrigatoria)}>
               {lendo && <Loader2 className="animate-spin" />}
               Ver prévia
             </Button>
