@@ -196,6 +196,17 @@ enum TipoNotaFiscal {
   SAIDA // emitida (cliente)
 }
 
+enum CondicaoPagamento {
+  A_VISTA
+  PARCELADO
+}
+
+enum FormaPagamento {
+  BOLETO
+  PIX
+  CARTAO
+}
+
 enum SituacaoNotaFiscal {
   ATIVA
   CANCELADA
@@ -244,6 +255,7 @@ model Usuario {
   conciliacoesDesfeitas   Conciliacao[]           @relation("ConciliacaoDesfeita")
   notasCriadas            NotaFiscal[]
   arquivosNota            NotaFiscalArquivo[]
+  notasFornecedorCriadas  NotaFornecedor[]
 }
 
 /// Login do perfil COLABORADOR: liga o usuário ao próprio cadastro (um para um).
@@ -308,6 +320,7 @@ model Empresa {
   conciliacoes    Conciliacao[]
   notasFiscais    NotaFiscal[]
   arquivosNota    NotaFiscalArquivo[]
+  notasFornecedor NotaFornecedor[]
 }
 
 model FolhaCompetencia {
@@ -702,6 +715,7 @@ model LancamentoFinanceiro {
   notaFiscal      NotaFiscal?    @relation(fields: [notaFiscalId], references: [id])
   origem          String? // MANUAL | NOTA_FISCAL | EXTRATO (nulo = manual). Sem default: o Prisma não envia a coluna quando o código não a informa.
   conciliacoes    Conciliacao[]
+  parcelaNotaFornecedor ParcelaNotaFornecedor? // migration 20261211000000 (tabela própria; nenhuma coluna nova aqui)
 
   @@index([empresaId, vencimento])
   @@index([empresaId, status])
@@ -894,4 +908,39 @@ model AuditLog {
 
   @@index([entidade, entidadeId])
   @@index([empresaId, criadoEm])
+}
+
+// ───────────────────────── Contas a pagar (visível ao cliente) ─────────────────────────
+// Migration 20261211000000_notas_fornecedor. Lançada pela equipe; o cliente só consulta.
+// Cada parcela é uma DESPESA em LancamentoFinanceiro (vencimento, valor e pagamento vêm de lá).
+
+model NotaFornecedor {
+  id             String                  @id @default(cuid())
+  empresaId      String
+  empresa        Empresa                 @relation(fields: [empresaId], references: [id])
+  fornecedor     String
+  numero         String // número da nota fiscal
+  valorTotal     Decimal                 @db.Decimal(14, 2)
+  condicao       CondicaoPagamento
+  formaPagamento FormaPagamento
+  situacao       SituacaoNotaFiscal      @default(ATIVA)
+  observacao     String?
+  criadoPorId    String?
+  criadoPor      Usuario?                @relation(fields: [criadoPorId], references: [id], onDelete: SetNull)
+  criadoEm       DateTime                @default(now())
+  atualizadoEm   DateTime                @updatedAt
+  parcelas       ParcelaNotaFornecedor[]
+
+  @@index([empresaId, criadoEm])
+}
+
+model ParcelaNotaFornecedor {
+  id           String               @id @default(cuid())
+  notaId       String
+  nota         NotaFornecedor       @relation(fields: [notaId], references: [id], onDelete: Cascade)
+  numero       Int
+  lancamentoId String               @unique
+  lancamento   LancamentoFinanceiro @relation(fields: [lancamentoId], references: [id], onDelete: Cascade)
+
+  @@unique([notaId, numero])
 }

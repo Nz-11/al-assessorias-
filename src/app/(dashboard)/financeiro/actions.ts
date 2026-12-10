@@ -23,6 +23,7 @@ async function empresaAtivaNoAcesso(usuario: UsuarioAtual, empresaId: string) {
 function revalidar() {
   revalidatePath("/financeiro", "layout");
   revalidatePath("/calendario");
+  revalidatePath("/contas-a-pagar");
 }
 
 /** Conciliações ativas do lançamento (0 sem a estrutura completa). */

@@ -33,6 +33,7 @@ export const MENU: ItemMenu[] = [
   { href: "/solicitacoes", rotulo: "Solicitações", icone: "MessageSquare", perfis: [...TODOS, "COLABORADOR"] },
   { href: "/relatorios", rotulo: "Relatórios", icone: "BarChart3", perfis: TODOS },
   { href: "/financeiro", rotulo: "Financeiro", icone: "Wallet", perfis: EQUIPE },
+  { href: "/contas-a-pagar", rotulo: "Contas a pagar", icone: "Receipt", perfis: TODOS },
   { href: "/usuarios", rotulo: "Usuários", icone: "ShieldCheck", perfis: ["ADMIN"] },
   { href: "/parametros", rotulo: "Parâmetros legais", icone: "SlidersHorizontal", perfis: ["ADMIN"] },
 ];

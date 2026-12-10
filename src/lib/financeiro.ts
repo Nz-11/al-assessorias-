@@ -12,7 +12,7 @@ export const ROTULO_TIPO_LANCAMENTO: Record<TipoLancamento, string> = {
 
 export const CATEGORIAS: Record<TipoLancamento, readonly string[]> = {
   RECEITA: ["Honorários", "Serviços avulsos", "Reembolsos", "Outras receitas"],
-  DESPESA: ["Folha e encargos", "Impostos e taxas", "Aluguel e estrutura", "Sistemas e tecnologia", "Serviços de terceiros", "Outras despesas"],
+  DESPESA: ["Folha e encargos", "Impostos e taxas", "Aluguel e estrutura", "Sistemas e tecnologia", "Serviços de terceiros", "Fornecedores", "Outras despesas"],
 };
 
 /** Status exibido: pendente com vencimento passado aparece como "Vencido". */

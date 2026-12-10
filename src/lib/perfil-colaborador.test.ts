@@ -10,7 +10,7 @@ describe("perfil COLABORADOR: rotas e menu", () => {
   });
 
   test("nenhuma página da empresa aceita o perfil", () => {
-    for (const rota of ["/visao-geral", "/calendario", "/colaboradores", "/colaboradores/x", "/ferias", "/documentos", "/relatorios", "/rescisoes", "/usuarios", "/financeiro"]) {
+    for (const rota of ["/visao-geral", "/calendario", "/colaboradores", "/colaboradores/x", "/ferias", "/documentos", "/relatorios", "/rescisoes", "/usuarios", "/financeiro", "/contas-a-pagar"]) {
       assert.ok(!perfisDaRota(rota)!.includes("COLABORADOR"), rota);
     }
   });

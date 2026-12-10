@@ -265,11 +265,12 @@ async function Lancamentos({
                         {l.competencia && ` · comp. ${paraIso(l.competencia).slice(5, 7)}/${paraIso(l.competencia).slice(0, 4)}`}
                         {escopo.todas && ` · ${l.empresa.nomeFantasia}`}
                       </div>
-                      {(l.nota || l.conciliado || l.origem === "EXTRATO") && (
+                      {(l.nota || l.conciliado || l.origem === "EXTRATO" || l.origem === "NOTA_FORNECEDOR") && (
                         <div className="mt-1 flex flex-wrap gap-1">
                           {l.nota && <StatusBadge tom="info">{l.nota}</StatusBadge>}
                           {l.conciliado && <StatusBadge tom="ok">Conciliado</StatusBadge>}
                           {l.origem === "EXTRATO" && <StatusBadge tom="neutro">Criado do extrato</StatusBadge>}
+                          {l.origem === "NOTA_FORNECEDOR" && <StatusBadge tom="neutro">Contas a pagar (visível ao cliente)</StatusBadge>}
                         </div>
                       )}
                       <div className="mt-1 sm:hidden">

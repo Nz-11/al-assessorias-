@@ -125,7 +125,7 @@ export async function planilhasLancamentos(empresas: { id: string; nomeFantasia:
         l.tipo === "RECEITA" ? l.valor : -l.valor,
         rotuloSituacao(situacaoLancamento(l.status, l.vencimento, hoje), l.tipo),
         l.conciliado ? "Sim" : "Não",
-        l.origem === "EXTRATO" ? "Extrato" : l.origem === "NOTA_FISCAL" ? "Nota fiscal" : "Manual",
+        l.origem === "EXTRATO" ? "Extrato" : l.origem === "NOTA_FISCAL" ? "Nota fiscal" : l.origem === "NOTA_FORNECEDOR" ? "Contas a pagar" : "Manual",
       ]),
     });
   }
