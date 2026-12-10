@@ -1,8 +1,7 @@
 import { redirect } from "next/navigation";
-import { obterUsuarioAtual } from "@/lib/sessao";
-import { paginaInicial } from "@/lib/perfis";
 
-export default async function Inicio() {
-  const usuario = await obterUsuarioAtual();
-  redirect(usuario ? paginaInicial(usuario.perfil) : "/login");
+// Estática de propósito (cacheComponents): não lê a sessão aqui. O proxy já leva o usuário
+// logado de "/" (e de "/login") à página inicial do perfil; quem não está logado fica no login.
+export default function Inicio() {
+  redirect("/login");
 }
