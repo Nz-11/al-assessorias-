@@ -41,3 +41,13 @@ describe("cadastro de usuário COLABORADOR", () => {
     }
   });
 });
+
+describe("Financeiro para o cliente", () => {
+  test("cliente vê a Gestão financeira, mas não conciliação, notas e cadastros", () => {
+    assert.ok(perfisDaRota("/financeiro")!.includes("CLIENTE"));
+    for (const rota of ["/financeiro/conciliacao", "/financeiro/notas", "/financeiro/cadastros"]) {
+      assert.deepEqual(perfisDaRota(rota), ["ADMIN", "ANALISTA"], rota);
+    }
+    assert.ok(!perfisDaRota("/financeiro")!.includes("COLABORADOR"));
+  });
+});

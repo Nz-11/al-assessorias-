@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { AlertTriangle, ArrowDownCircle, ArrowUpCircle, DatabaseZap, Download, Landmark, Plus, Scale, Wallet } from "lucide-react";
-import { exigirPerfil } from "@/lib/sessao";
+import { eEquipe, exigirPerfil } from "@/lib/sessao";
 import { nomeDoEscopo, resolverEscopo } from "@/lib/escopo";
 import { db } from "@/lib/db";
 import { formatarData, formatarMoeda, hoje, paraIso } from "@/lib/datas";
@@ -48,7 +48,9 @@ type Cad = Awaited<ReturnType<typeof cadastrosFinanceiros>>;
 type Estrutura = { lancamentos: boolean; completa: boolean };
 
 export default async function Pagina({ searchParams }: PageProps<"/financeiro">) {
-  const usuario = await exigirPerfil("ADMIN", "ANALISTA");
+  // Cliente: só consulta (sem lançar, editar, pagar ou exportar) e só as empresas dele.
+  const usuario = await exigirPerfil("ADMIN", "ANALISTA", "CLIENTE");
+  const equipe = eEquipe(usuario);
   const sp = await searchParams;
   const escopo = await resolverEscopo(usuario, sp.empresa);
   const estrutura = await estruturaFinanceira();
@@ -67,9 +69,9 @@ export default async function Pagina({ searchParams }: PageProps<"/financeiro">)
 
   return (
     <>
-      <CabecalhoPagina titulo="Financeiro" descricao={nomeDoEscopo(escopo)} />
-      <NavegacaoFinanceiro ativa="gestao" empresa={selecionada} />
-      {!estrutura.lancamentos && (
+      <CabecalhoPagina titulo="Financeiro" descricao={equipe ? nomeDoEscopo(escopo) : `${nomeDoEscopo(escopo)} · consulta`} />
+      {equipe && <NavegacaoFinanceiro ativa="gestao" empresa={selecionada} />}
+      {equipe && !estrutura.lancamentos && (
         <div className="mb-6 flex gap-3 rounded-xl border border-atencao/30 bg-atencao-bg px-4 py-3 text-sm">
           <DatabaseZap className="mt-0.5 size-4 shrink-0 text-atencao" />
           <p className="text-muted-foreground">
@@ -78,7 +80,7 @@ export default async function Pagina({ searchParams }: PageProps<"/financeiro">)
           </p>
         </div>
       )}
-      {estrutura.lancamentos && !estrutura.completa && <AvisoEstruturaCompleta area="A parte de contas bancárias, competência, centros de custo, conciliação e notas fiscais" />}
+      {equipe && estrutura.lancamentos && !estrutura.completa && <AvisoEstruturaCompleta area="A parte de contas bancárias, competência, centros de custo, conciliação e notas fiscais" />}
 
       <div className="mb-4">
         <Segmentos
@@ -93,7 +95,7 @@ export default async function Pagina({ searchParams }: PageProps<"/financeiro">)
       </div>
 
       {aba === "lancamentos" ? (
-        <Lancamentos sp={sp} escopo={escopo} estrutura={estrutura} extras={extras} cad={cad} dataHoje={dataHoje} atual={atual} selecionada={selecionada} />
+        <Lancamentos sp={sp} escopo={escopo} estrutura={estrutura} extras={extras} cad={cad} dataHoje={dataHoje} atual={atual} selecionada={selecionada} equipe={equipe} />
       ) : (
         <Fluxo sp={sp} empresaIds={escopo.empresaIds} estrutura={estrutura} cad={cad} dataHoje={dataHoje} atual={atual} selecionada={selecionada} />
       )}
@@ -110,11 +112,13 @@ async function Lancamentos({
   dataHoje,
   atual,
   selecionada,
+  equipe,
 }: {
   sp: Busca;
   escopo: Awaited<ReturnType<typeof resolverEscopo>>;
   estrutura: Estrutura;
   extras: ExtrasFinanceiro;
+  equipe: boolean;
   cad: Cad;
   dataHoje: Date;
   atual: { ano: number; mes: number };
@@ -158,14 +162,14 @@ async function Lancamentos({
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <NavegacaoMes caminho="/financeiro" empresa={selecionada} mes={mes} atual={atual} extras={extrasLink} />
         <div className="flex flex-wrap gap-2">
-          {!pendente && (
+          {equipe && !pendente && (
             <Button variant="outline" asChild>
               <a href={exportar} download>
                 <Download /> Exportar Excel
               </a>
             </Button>
           )}
-          {pendente || semEmpresas ? (
+          {!equipe ? null : pendente || semEmpresas ? (
             <Button disabled title={semEmpresas ? "Nenhuma empresa no seu acesso" : "Aguardando a migration do módulo financeiro"}>
               <Plus /> Novo lançamento
             </Button>
@@ -230,7 +234,9 @@ async function Lancamentos({
                   : semEmpresas
                     ? "Nenhuma empresa vinculada ao seu usuário."
                     : lista.length === 0
-                      ? "Registre contas a pagar e a receber pelo botão Novo lançamento."
+                      ? equipe
+                        ? "Registre contas a pagar e a receber pelo botão Novo lançamento."
+                        : "Os lançamentos registrados pela AL Assessorias aparecem aqui."
                       : "Ajuste os filtros."
               }
             />
@@ -290,7 +296,7 @@ async function Lancamentos({
                       <StatusBadge tom={TOM_SITUACAO_LANCAMENTO[l.situacao]}>{rotuloSituacao(l.situacao, l.tipo)}</StatusBadge>
                     </TableCell>
                     <TableCell className="align-top">
-                      <AcoesLancamento
+                      {equipe && <AcoesLancamento
                         empresas={empresasForm}
                         hojeIso={hojeIso}
                         extras={extras}
@@ -311,7 +317,7 @@ async function Lancamentos({
                           contaBancariaId: l.contaBancariaId ?? "",
                           centroCustoId: l.centroCustoId ?? "",
                         }}
-                      />
+                      />}
                     </TableCell>
                   </TableRow>
                 ))}
