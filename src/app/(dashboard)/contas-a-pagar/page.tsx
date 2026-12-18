@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
-import { AlertTriangle, CalendarClock, CalendarRange, CheckCheck, DatabaseZap, Receipt, Sigma, Wallet } from "lucide-react";
+import { AlertTriangle, CalendarClock, CheckCheck, DatabaseZap, Receipt, Sigma, Wallet } from "lucide-react";
 import type { Prisma } from "@/generated/prisma/client";
 import { eEquipe, exigirPerfil } from "@/lib/sessao";
 import { nomeDoEscopo, resolverEscopo, whereEmpresa } from "@/lib/escopo";
 import { db } from "@/lib/db";
 import { deIso, formatarData, formatarMoeda, hoje, paraIso, somarDias } from "@/lib/datas";
-import { comEmpresa, PARAM_EMPRESA, TODAS } from "@/lib/empresa-param";
+import { comEmpresa, TODAS } from "@/lib/empresa-param";
 import { um, umDe } from "@/lib/params";
 import { cn } from "@/lib/utils";
 import {
@@ -24,9 +24,8 @@ import { Segmentos } from "@/components/segmentos";
 import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { CancelarNota, ImportarNotas, NovaNotaFornecedor, PagarParcela } from "./componentes";
+import { CalendarioFiltro } from "./calendario-filtro";
 
 export const metadata: Metadata = { title: "Contas a pagar" };
 
@@ -162,7 +161,7 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<R
     { rotulo: "Próximo mês", de: paraIso(new Date(Date.UTC(ano, mesAtual + 1, 1))), ate: paraIso(new Date(Date.UTC(ano, mesAtual + 2, 0))) },
     { rotulo: "Próximos 30 dias", de: paraIso(dataHoje), ate: paraIso(somarDias(dataHoje, 30)) },
   ];
-  const rotuloPeriodo = deStr && ateStr ? `de ${formatarData(deData)} a ${formatarData(ateData)}` : deStr ? `a partir de ${formatarData(deData)}` : ateStr ? `até ${formatarData(ateData)}` : "";
+  const rotuloPeriodo = deStr && deStr === ateStr ? `em ${formatarData(deData)}` : deStr && ateStr ? `de ${formatarData(deData)} a ${formatarData(ateData)}` : deStr ? `a partir de ${formatarData(deData)}` : ateStr ? `até ${formatarData(ateData)}` : "";
   const empresasLancamento = equipe ? escopo.empresas.map((e) => ({ id: e.id, nome: e.nomeFantasia })) : [];
 
   return (
@@ -197,25 +196,9 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<R
       <Card className="gap-0 py-0">
         <CardHeader className="flex flex-col gap-3 border-b py-4">
           <BuscaUrl placeholder="Fornecedor ou número da nota" rotulo="Buscar nota" />
-          <form method="get" action="/contas-a-pagar" className="flex flex-wrap items-end gap-2">
-            {selecionada && <input type="hidden" name={PARAM_EMPRESA} value={selecionada} />}
-            {filtro && <input type="hidden" name="situacao" value={filtro} />}
-            {busca && <input type="hidden" name="busca" value={busca} />}
-            <div className="grid gap-1">
-              <Label htmlFor="cp-de" className="text-xs text-muted-foreground">
-                Vencimento de
-              </Label>
-              <Input id="cp-de" type="date" name="de" defaultValue={deStr} className="w-40" />
-            </div>
-            <div className="grid gap-1">
-              <Label htmlFor="cp-ate" className="text-xs text-muted-foreground">
-                até
-              </Label>
-              <Input id="cp-ate" type="date" name="ate" defaultValue={ateStr} className="w-40" />
-            </div>
-            <Button type="submit" variant="outline">
-              <CalendarRange /> Filtrar
-            </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs text-muted-foreground">Vencimento:</span>
+            <CalendarioFiltro key={`${deStr}|${ateStr}`} de={deStr} ate={ateStr} hojeIso={paraIso(dataHoje)} />
             {atalhos.map((a) => (
               <Button key={a.rotulo} variant={a.de === deStr && a.ate === ateStr ? "secondary" : "ghost"} size="sm" asChild>
                 <a href={linkPeriodo(a.de, a.ate)}>{a.rotulo}</a>
@@ -226,7 +209,7 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<R
                 <a href={linkPeriodo("", "")}>Limpar datas</a>
               </Button>
             )}
-          </form>
+          </div>
           <Segmentos
             rotulo="Situação"
             ativo={filtro}
