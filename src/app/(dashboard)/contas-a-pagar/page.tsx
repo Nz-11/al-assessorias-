@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
-import { AlertTriangle, CalendarClock, CheckCheck, DatabaseZap, Receipt, Wallet } from "lucide-react";
+import { AlertTriangle, CalendarClock, CalendarRange, CheckCheck, DatabaseZap, Receipt, Sigma, Wallet } from "lucide-react";
 import type { Prisma } from "@/generated/prisma/client";
 import { eEquipe, exigirPerfil } from "@/lib/sessao";
 import { nomeDoEscopo, resolverEscopo, whereEmpresa } from "@/lib/escopo";
 import { db } from "@/lib/db";
-import { formatarData, formatarMoeda, hoje, paraIso, somarDias } from "@/lib/datas";
-import { comEmpresa, TODAS } from "@/lib/empresa-param";
+import { deIso, formatarData, formatarMoeda, hoje, paraIso, somarDias } from "@/lib/datas";
+import { comEmpresa, PARAM_EMPRESA, TODAS } from "@/lib/empresa-param";
 import { um, umDe } from "@/lib/params";
 import { cn } from "@/lib/utils";
 import {
@@ -22,7 +22,10 @@ import { Aviso, EstadoVazio } from "@/components/estado-vazio";
 import { Indicador } from "@/components/indicador";
 import { Segmentos } from "@/components/segmentos";
 import { StatusBadge } from "@/components/status-badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { CancelarNota, ImportarNotas, NovaNotaFornecedor, PagarParcela } from "./componentes";
 
 export const metadata: Metadata = { title: "Contas a pagar" };
@@ -30,6 +33,13 @@ export const metadata: Metadata = { title: "Contas a pagar" };
 const FILTROS = ["", "vencidas", "pagas", "canceladas", "todas"] as const;
 
 type SituacaoNota = "ABERTA" | "VENCIDA" | "PAGA" | "CANCELADA";
+
+/** Lê "aaaa-mm-dd" da URL; inválido = vazio. */
+function lerDataIso(v: string | string[] | undefined): string {
+  const t = um(v).trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(t)) return "";
+  return paraIso(deIso(t)) === t ? t : "";
+}
 
 /** Notas de fornecedor da empresa. A equipe lança; o cliente consulta. */
 export default async function Pagina({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
@@ -40,12 +50,22 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<R
   const selecionada = escopo.todas ? TODAS : escopo.empresaId;
   const filtro = umDe(sp.situacao, FILTROS);
   const busca = um(sp.busca).trim();
+  // Filtro por período de vencimento das parcelas (?de=aaaa-mm-dd&ate=aaaa-mm-dd)
+  let deStr = lerDataIso(sp.de);
+  let ateStr = lerDataIso(sp.ate);
+  if (deStr && ateStr && deStr > ateStr) [deStr, ateStr] = [ateStr, deStr];
+  const periodoAtivo = !!(deStr || ateStr);
+  const deData = deStr ? deIso(deStr) : null;
+  const ateData = ateStr ? deIso(ateStr) : null;
+  const noPeriodo = (d: Date) => (!deData || d >= deData) && (!ateData || d <= ateData);
   const dataHoje = hoje();
   const em7 = somarDias(dataHoje, 7);
   const inicioMes = new Date(Date.UTC(dataHoje.getUTCFullYear(), dataHoje.getUTCMonth(), 1));
 
   const where: Prisma.NotaFornecedorWhereInput = { ...whereEmpresa(escopo) };
   if (busca) where.OR = [{ fornecedor: { contains: busca, mode: "insensitive" } }, { numero: { contains: busca } }];
+  if (periodoAtivo)
+    where.parcelas = { some: { lancamento: { vencimento: { ...(deData ? { gte: deData } : {}), ...(ateData ? { lte: ateData } : {}) } } } };
 
   let linhas;
   try {
@@ -101,7 +121,9 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<R
           : parcelas.some((p) => p.situacao === "VENCIDA")
             ? "VENCIDA"
             : "ABERTA";
-    return { ...n, valorTotal: Number(n.valorTotal), parcelas, situacao };
+    // Com período, a nota mostra (e soma) só as parcelas que vencem nele
+    const parcelasExibidas = periodoAtivo ? parcelas.filter((p) => noPeriodo(p.vencimento)) : parcelas;
+    return { ...n, valorTotal: Number(n.valorTotal), parcelas, parcelasExibidas, situacao };
   });
 
   // Indicadores: só notas ativas
@@ -123,7 +145,24 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<R
     filtro === "" ? n.situacao === "ABERTA" || n.situacao === "VENCIDA" : filtro === "vencidas" ? n.situacao === "VENCIDA" : filtro === "pagas" ? n.situacao === "PAGA" : filtro === "canceladas" ? n.situacao === "CANCELADA" : true,
   );
 
-  const link = (v: string) => comEmpresa("/contas-a-pagar", selecionada, { situacao: v || undefined, busca: busca || undefined });
+  // Soma de todos os valores das parcelas listadas (canceladas só entram quando o filtro é "Canceladas")
+  const parcelasListadas = visiveis.filter((n) => filtro === "canceladas" || n.situacao !== "CANCELADA").flatMap((n) => n.parcelasExibidas);
+  const totalGeral = soma(parcelasListadas);
+  const totalPago = soma(parcelasListadas.filter((p) => p.situacao === "PAGA"));
+  const totalAVencer = soma(parcelasListadas.filter((p) => p.situacao === "A_VENCER"));
+  const totalVencido = soma(parcelasListadas.filter((p) => p.situacao === "VENCIDA"));
+
+  const link = (v: string) =>
+    comEmpresa("/contas-a-pagar", selecionada, { situacao: v || undefined, busca: busca || undefined, de: deStr || undefined, ate: ateStr || undefined });
+  const linkPeriodo = (de: string, ate: string) => comEmpresa("/contas-a-pagar", selecionada, { situacao: filtro || undefined, busca: busca || undefined, de: de || undefined, ate: ate || undefined });
+  const ano = dataHoje.getUTCFullYear();
+  const mesAtual = dataHoje.getUTCMonth();
+  const atalhos = [
+    { rotulo: "Este mês", de: paraIso(new Date(Date.UTC(ano, mesAtual, 1))), ate: paraIso(new Date(Date.UTC(ano, mesAtual + 1, 0))) },
+    { rotulo: "Próximo mês", de: paraIso(new Date(Date.UTC(ano, mesAtual + 1, 1))), ate: paraIso(new Date(Date.UTC(ano, mesAtual + 2, 0))) },
+    { rotulo: "Próximos 30 dias", de: paraIso(dataHoje), ate: paraIso(somarDias(dataHoje, 30)) },
+  ];
+  const rotuloPeriodo = deStr && ateStr ? `de ${formatarData(deData)} a ${formatarData(ateData)}` : deStr ? `a partir de ${formatarData(deData)}` : ateStr ? `até ${formatarData(ateData)}` : "";
   const empresasLancamento = equipe ? escopo.empresas.map((e) => ({ id: e.id, nome: e.nomeFantasia })) : [];
 
   return (
@@ -158,6 +197,36 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<R
       <Card className="gap-0 py-0">
         <CardHeader className="flex flex-col gap-3 border-b py-4">
           <BuscaUrl placeholder="Fornecedor ou número da nota" rotulo="Buscar nota" />
+          <form method="get" action="/contas-a-pagar" className="flex flex-wrap items-end gap-2">
+            {selecionada && <input type="hidden" name={PARAM_EMPRESA} value={selecionada} />}
+            {filtro && <input type="hidden" name="situacao" value={filtro} />}
+            {busca && <input type="hidden" name="busca" value={busca} />}
+            <div className="grid gap-1">
+              <Label htmlFor="cp-de" className="text-xs text-muted-foreground">
+                Vencimento de
+              </Label>
+              <Input id="cp-de" type="date" name="de" defaultValue={deStr} className="w-40" />
+            </div>
+            <div className="grid gap-1">
+              <Label htmlFor="cp-ate" className="text-xs text-muted-foreground">
+                até
+              </Label>
+              <Input id="cp-ate" type="date" name="ate" defaultValue={ateStr} className="w-40" />
+            </div>
+            <Button type="submit" variant="outline">
+              <CalendarRange /> Filtrar
+            </Button>
+            {atalhos.map((a) => (
+              <Button key={a.rotulo} variant={a.de === deStr && a.ate === ateStr ? "secondary" : "ghost"} size="sm" asChild>
+                <a href={linkPeriodo(a.de, a.ate)}>{a.rotulo}</a>
+              </Button>
+            ))}
+            {periodoAtivo && (
+              <Button variant="ghost" size="sm" asChild>
+                <a href={linkPeriodo("", "")}>Limpar datas</a>
+              </Button>
+            )}
+          </form>
           <Segmentos
             rotulo="Situação"
             ativo={filtro}
@@ -171,6 +240,32 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<R
             ]}
           />
         </CardHeader>
+
+        {visiveis.length > 0 && (
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b bg-muted/40 px-4 py-3 text-sm">
+            <span className="flex items-center gap-2 font-medium">
+              <Sigma className="size-4 text-muted-foreground" />
+              Total {rotuloPeriodo ? `com vencimento ${rotuloPeriodo}` : "das notas listadas"}:
+              <span className="text-base font-semibold tabular-nums">{formatarMoeda(totalGeral)}</span>
+            </span>
+            <span className="text-muted-foreground">
+              {parcelasListadas.length} {parcelasListadas.length === 1 ? "parcela" : "parcelas"} em {visiveis.length} {visiveis.length === 1 ? "nota" : "notas"}
+            </span>
+            {filtro !== "canceladas" && (
+              <span className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                <span>
+                  Pago: <span className="font-medium text-ok tabular-nums">{formatarMoeda(totalPago)}</span>
+                </span>
+                <span>
+                  A vencer: <span className="font-medium tabular-nums text-foreground">{formatarMoeda(totalAVencer)}</span>
+                </span>
+                <span>
+                  Vencido: <span className="font-medium text-critico tabular-nums">{formatarMoeda(totalVencido)}</span>
+                </span>
+              </span>
+            )}
+          </div>
+        )}
 
         {visiveis.length === 0 ? (
           <EstadoVazio
@@ -199,6 +294,9 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<R
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-semibold tabular-nums">{formatarMoeda(n.valorTotal)}</span>
+                    {periodoAtivo && n.parcelasExibidas.length < n.parcelas.length && (
+                      <span className="text-xs text-muted-foreground">({formatarMoeda(soma(n.parcelasExibidas))} no período)</span>
+                    )}
                     {n.situacao === "CANCELADA" ? (
                       <StatusBadge tom="neutro">Cancelada</StatusBadge>
                     ) : n.situacao === "PAGA" ? (
@@ -213,7 +311,7 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<R
                 </div>
 
                 <ul className="mt-3 grid gap-1.5">
-                  {n.parcelas.map((p) => (
+                  {n.parcelasExibidas.map((p) => (
                     <li key={p.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md bg-muted/40 px-3 py-1.5 text-sm">
                       <span className="w-12 text-xs text-muted-foreground">{n.parcelas.length > 1 ? `${p.numero}/${n.parcelas.length}` : "Única"}</span>
                       <span className="w-28">Venc. {formatarData(p.vencimento)}</span>
