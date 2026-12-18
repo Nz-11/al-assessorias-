@@ -15,11 +15,24 @@ const iso = (a: number, m: number, d: number) => `${a}-${pad(m + 1)}-${pad(d)}`;
 const br = (v: string) => (v ? `${v.slice(8, 10)}/${v.slice(5, 7)}/${v.slice(0, 4)}` : "");
 
 /**
- * Botão com calendário para escolher o dia (ou o período) de vencimento.
+ * Botão com calendário para escolher o dia (ou o período) do filtro.
  * Um clique escolhe um dia; um segundo clique em outro dia forma o período.
  * Grava ?de= e ?ate= na URL, preservando os demais filtros.
  */
-export function CalendarioFiltro({ de, ate, hojeIso }: { de: string; ate: string; hojeIso: string }) {
+export function CalendarioFiltro({
+  de,
+  ate,
+  hojeIso,
+  limpar = [],
+  rotuloAria = "Filtrar por data de vencimento",
+}: {
+  de: string;
+  ate: string;
+  hojeIso: string;
+  /** Parâmetros removidos da URL ao aplicar (ex.: mes). */
+  limpar?: string[];
+  rotuloAria?: string;
+}) {
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -69,6 +82,7 @@ export function CalendarioFiltro({ de, ate, hojeIso }: { de: string; ate: string
     else q.delete("de");
     if (novoAte) q.set("ate", novoAte);
     else q.delete("ate");
+    for (const p of limpar) q.delete(p);
     setAberto(false);
     iniciar(() => router.replace(`${pathname}?${q.toString()}`, { scroll: false }));
   }
@@ -83,7 +97,7 @@ export function CalendarioFiltro({ de, ate, hojeIso }: { de: string; ate: string
   return (
     <Popover.Root open={aberto} onOpenChange={abrir}>
       <Popover.Trigger asChild>
-        <Button variant={de || ate ? "secondary" : "outline"} aria-label="Filtrar por data de vencimento">
+        <Button variant={de || ate ? "secondary" : "outline"} aria-label={rotuloAria}>
           {pendente ? <Loader2 className="animate-spin" /> : <CalendarDays />}
           {rotulo}
         </Button>

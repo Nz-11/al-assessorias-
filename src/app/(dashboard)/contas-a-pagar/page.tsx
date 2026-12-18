@@ -25,7 +25,7 @@ import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { CancelarNota, ImportarNotas, NovaNotaFornecedor, PagarParcela } from "./componentes";
-import { CalendarioFiltro } from "./calendario-filtro";
+import { CalendarioFiltro } from "@/components/calendario-filtro";
 
 export const metadata: Metadata = { title: "Contas a pagar" };
 

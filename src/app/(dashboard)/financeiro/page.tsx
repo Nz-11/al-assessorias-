@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
-import { AlertTriangle, ArrowDownCircle, ArrowUpCircle, DatabaseZap, Download, Landmark, Plus, Scale, Wallet } from "lucide-react";
+import { AlertTriangle, ArrowDownCircle, ArrowUpCircle, DatabaseZap, Download, Landmark, Plus, Scale, Sigma, Wallet } from "lucide-react";
 import { eEquipe, exigirPerfil } from "@/lib/sessao";
 import { nomeDoEscopo, resolverEscopo } from "@/lib/escopo";
 import { db } from "@/lib/db";
-import { formatarData, formatarMoeda, hoje, paraIso } from "@/lib/datas";
+import { deIso, formatarData, formatarMoeda, hoje, paraIso } from "@/lib/datas";
 import { comEmpresa, PARAM_EMPRESA, TODAS } from "@/lib/empresa-param";
 import { fimDoMes, inicioDoMes, lerMes, lerPeriodo, mesDeData, mesIso, mesmoMes, rotuloMes, somarMeses } from "@/lib/periodo";
 import { um, umDe } from "@/lib/params";
@@ -13,6 +13,7 @@ import { fluxoDeCaixa, resumir, ROTULO_TIPO_LANCAMENTO, rotuloSituacao, situacao
 import { cn } from "@/lib/utils";
 import { CabecalhoPagina } from "@/components/cabecalho-pagina";
 import { EstadoVazio } from "@/components/estado-vazio";
+import { CalendarioFiltro } from "@/components/calendario-filtro";
 import { FiltroSelect } from "@/components/filtro-select";
 import { Indicador } from "@/components/indicador";
 import { NavegacaoMes } from "@/components/navegacao-mes";
@@ -42,6 +43,13 @@ const FILTROS_SITUACAO = [
   { valor: "CANCELADO", rotulo: "Canceladas" },
 ] as const;
 const BASES = ["vencimento", "competencia", "pagamento"] as const;
+
+/** Lê "aaaa-mm-dd" da URL; inválido = vazio. */
+function lerDataIso(v: string | string[] | undefined): string {
+  const t = um(v).trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(t)) return "";
+  return paraIso(deIso(t)) === t ? t : "";
+}
 
 type Busca = Awaited<PageProps<"/financeiro">["searchParams"]>;
 type Cad = Awaited<ReturnType<typeof cadastrosFinanceiros>>;
@@ -133,8 +141,22 @@ async function Lancamentos({
   const empresasForm = escopo.empresas.map((e) => ({ id: e.id, nome: e.nomeFantasia }));
   const semEmpresas = escopo.empresas.length === 0;
 
-  const inicio = inicioDoMes(mes);
-  const fim = fimDoMes(mes);
+  // Filtro por dia/período (?de=&ate=), escolhido no calendário; substitui o mês quando presente
+  let deStr = lerDataIso(sp.de);
+  let ateStr = lerDataIso(sp.ate);
+  if (deStr && ateStr && deStr > ateStr) [deStr, ateStr] = [ateStr, deStr];
+  const periodoAtivo = !!(deStr || ateStr);
+  const inicio = deStr ? deIso(deStr) : periodoAtivo ? new Date(Date.UTC(1900, 0, 1)) : inicioDoMes(mes);
+  const fim = ateStr ? deIso(ateStr) : periodoAtivo ? new Date(Date.UTC(2999, 11, 31)) : fimDoMes(mes);
+  const rotuloPeriodo = !periodoAtivo
+    ? rotuloMes(mes).toLowerCase()
+    : deStr && deStr === ateStr
+      ? `em ${formatarData(inicio)}`
+      : deStr && ateStr
+        ? `de ${formatarData(inicio)} a ${formatarData(fim)}`
+        : deStr
+          ? `a partir de ${formatarData(inicio)}`
+          : `até ${formatarData(fim)}`;
   const [lancamentos, anteriores] = await Promise.all([
     listarLancamentos(escopo.empresaIds, inicio, fim, { base, contaBancariaId: contaId || undefined, centroCustoId: centroId || undefined }),
     pendenciasAnteriores(escopo.empresaIds, inicio),
@@ -143,24 +165,46 @@ async function Lancamentos({
   const lista = lancamentos ?? [];
   const resumo = resumir(lista, dataHoje);
   const hojeIso = paraIso(dataHoje);
-  const padraoVencimento = mesmoMes(mes, atual) ? hojeIso : paraIso(inicio);
-  const extrasLink = { tipo: tipo || undefined, situacao: situacao || undefined, base: base === "vencimento" ? undefined : base, conta: contaId || undefined, centro: centroId || undefined };
+  const padraoVencimento = periodoAtivo ? deStr || hojeIso : mesmoMes(mes, atual) ? hojeIso : paraIso(inicio);
+  const extrasLink = { de: deStr || undefined, ate: ateStr || undefined, tipo: tipo || undefined, situacao: situacao || undefined, base: base === "vencimento" ? undefined : base, conta: contaId || undefined, centro: centroId || undefined };
   const linkFiltro = (mudanca: Record<string, string>) =>
     comEmpresa("/financeiro", selecionada, {
-      mes: mesmoMes(mes, atual) ? undefined : mesIso(mes),
+      mes: periodoAtivo || mesmoMes(mes, atual) ? undefined : mesIso(mes),
       ...extrasLink,
       ...Object.fromEntries(Object.entries(mudanca).map(([k, v]) => [k, v || undefined])),
     });
   const filtrados = lista
     .map((l) => ({ ...l, situacao: situacaoLancamento(l.status, l.vencimento, dataHoje) }))
     .filter((l) => (!tipo || l.tipo === tipo) && (!situacao || l.situacao === situacao));
+  // Soma dos lançamentos listados (cancelados ficam fora, salvo no filtro "Canceladas")
+  const somaveis = situacao === "CANCELADO" ? filtrados : filtrados.filter((l) => l.situacao !== "CANCELADO");
+  const somar = (l: typeof somaveis) => l.reduce((s, x) => s + Number(x.valor), 0);
+  const totReceitas = somar(somaveis.filter((l) => l.tipo === "RECEITA"));
+  const totDespesas = somar(somaveis.filter((l) => l.tipo === "DESPESA"));
+  const totPago = somar(somaveis.filter((l) => l.situacao === "PAGO"));
+  const totPendente = somar(somaveis.filter((l) => l.situacao === "PENDENTE"));
+  const totVencido = somar(somaveis.filter((l) => l.situacao === "VENCIDO"));
+  const totalGeral = tipo === "RECEITA" ? totReceitas : tipo === "DESPESA" ? totDespesas : totReceitas - totDespesas;
+  const rotuloTotal = tipo === "DESPESA" ? "Total a pagar" : tipo === "RECEITA" ? "Total a receber" : "Saldo (receitas − despesas)";
   const exportar = `/api/financeiro/exportar?${new URLSearchParams({ tipo: "lancamentos", ...(selecionada ? { [PARAM_EMPRESA]: selecionada } : {}), de: paraIso(inicio), ate: paraIso(fim), base })}`;
   const rotuloBase = { vencimento: "vencimento", competencia: "competência", pagamento: "pagamento" }[base];
 
   return (
     <>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <NavegacaoMes caminho="/financeiro" empresa={selecionada} mes={mes} atual={atual} extras={extrasLink} />
+        <div className="flex flex-wrap items-center gap-2">
+          {periodoAtivo ? (
+            <span className="px-1 text-sm font-medium">Período: {rotuloPeriodo}</span>
+          ) : (
+            <NavegacaoMes caminho="/financeiro" empresa={selecionada} mes={mes} atual={atual} extras={{ ...extrasLink, de: undefined, ate: undefined }} />
+          )}
+          <CalendarioFiltro key={`${deStr}|${ateStr}`} de={deStr} ate={ateStr} hojeIso={hojeIso} limpar={["mes"]} rotuloAria={`Filtrar por data de ${rotuloBase}`} />
+          {periodoAtivo && (
+            <Button variant="ghost" size="sm" asChild>
+              <a href={linkFiltro({ de: "", ate: "" })}>Voltar ao mês</a>
+            </Button>
+          )}
+        </div>
         <div className="flex flex-wrap gap-2">
           {equipe && !pendente && (
             <Button variant="outline" asChild>
@@ -179,12 +223,12 @@ async function Lancamentos({
         </div>
       </div>
 
-      {!pendente && anteriores && anteriores.quantidade > 0 && (
+      {!pendente && anteriores && anteriores.quantidade > 0 && !(periodoAtivo && !deStr) && (
         <div className="mb-6 flex items-center gap-3 rounded-xl border border-critico/30 bg-critico-bg px-4 py-3 text-sm">
           <AlertTriangle className="size-4 shrink-0 text-critico" />
           <p>
             <span className="font-medium">
-              {anteriores.quantidade} {anteriores.quantidade === 1 ? "lançamento pendente" : "lançamentos pendentes"} com vencimento antes de {rotuloMes(mes).toLowerCase()}
+              {anteriores.quantidade} {anteriores.quantidade === 1 ? "lançamento pendente" : "lançamentos pendentes"} com vencimento antes de {periodoAtivo ? formatarData(inicio) : rotuloMes(mes).toLowerCase()}
             </span>
             <span className="text-muted-foreground"> · {formatarMoeda(anteriores.valor)} em aberto</span>
           </p>
@@ -224,10 +268,48 @@ async function Lancamentos({
             </div>
           </CardHeader>
 
+          {filtrados.length > 0 && (
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b bg-muted/40 px-4 py-3 text-sm">
+              <span className="flex items-center gap-2 font-medium">
+                <Sigma className="size-4 text-muted-foreground" />
+                {rotuloTotal} {periodoAtivo ? rotuloPeriodo : `em ${rotuloPeriodo}`}:
+                <span className={cn("text-base font-semibold tabular-nums", tipo === "DESPESA" && "text-critico", tipo === "RECEITA" && "text-ok")}>{formatarMoeda(totalGeral)}</span>
+              </span>
+              <span className="text-muted-foreground">
+                {somaveis.length} {somaveis.length === 1 ? "lançamento" : "lançamentos"}
+              </span>
+              <span className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                {!tipo && (
+                  <>
+                    <span>
+                      Receitas: <span className="font-medium text-ok tabular-nums">{formatarMoeda(totReceitas)}</span>
+                    </span>
+                    <span>
+                      Despesas: <span className="font-medium text-critico tabular-nums">{formatarMoeda(totDespesas)}</span>
+                    </span>
+                  </>
+                )}
+                {tipo && situacao !== "CANCELADO" && (
+                  <>
+                    <span>
+                      {tipo === "RECEITA" ? "Recebido" : "Pago"}: <span className="font-medium tabular-nums text-foreground">{formatarMoeda(totPago)}</span>
+                    </span>
+                    <span>
+                      Pendente: <span className="font-medium tabular-nums text-foreground">{formatarMoeda(totPendente)}</span>
+                    </span>
+                    <span>
+                      Vencido: <span className="font-medium text-critico tabular-nums">{formatarMoeda(totVencido)}</span>
+                    </span>
+                  </>
+                )}
+              </span>
+            </div>
+          )}
+
           {filtrados.length === 0 ? (
             <EstadoVazio
               icone={Wallet}
-              titulo={pendente ? "Nenhum lançamento disponível" : lista.length === 0 ? `Nenhum lançamento em ${rotuloMes(mes).toLowerCase()}` : "Nenhum lançamento com esses filtros"}
+              titulo={pendente ? "Nenhum lançamento disponível" : lista.length === 0 ? `Nenhum lançamento ${periodoAtivo ? rotuloPeriodo : `em ${rotuloPeriodo}`}` : "Nenhum lançamento com esses filtros"}
               descricao={
                 pendente
                   ? "Os lançamentos aparecerão depois que a estrutura do banco for aplicada."
